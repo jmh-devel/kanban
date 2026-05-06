@@ -166,9 +166,10 @@ func EnsureLaneLabels(ctx context.Context, slug string, stdout io.Writer) error 
 
 // EnsureRepoKey checks if a repo_key is configured for slug; if not, it tries
 // to discover the key from tsctl's repos.yaml and saves it automatically.
+// repoPath is the local working directory (used to walk up and find repos.yaml).
 // It returns the configured or discovered key, or "" when no matching entry was
 // found. Missing repos.yaml files and missing entries are non-fatal.
-func EnsureRepoKey(ctx context.Context, slug string, stdout io.Writer) (string, error) {
+func EnsureRepoKey(ctx context.Context, slug, repoPath string, stdout io.Writer) (string, error) {
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -186,7 +187,7 @@ func EnsureRepoKey(ctx context.Context, slug string, stdout io.Writer) (string, 
 		return key, nil
 	}
 
-	reposFile := discoverReposFile(repoConfig.ReposFile)
+	reposFile := discoverReposFile(repoPath, repoConfig.ReposFile)
 	if reposFile == "" {
 		return "", nil
 	}
@@ -222,14 +223,31 @@ type reposYAML struct {
 	} `yaml:"repos"`
 }
 
-func discoverReposFile(configured string) string {
-	for _, path := range []string{
+func discoverReposFile(repoPath, configured string) string {
+	candidates := []string{
 		strings.TrimSpace(os.Getenv("TSCTL_REPOS_FILE")),
 		strings.TrimSpace(os.Getenv("REPOS_FILE")),
 		defaultTSCTLReposFile(),
 		"/etc/tsctl/repos.yaml",
 		strings.TrimSpace(configured),
-	} {
+	}
+	// walk up from repoPath looking for repos.yaml in parent directories
+	// and common tsctl sibling locations under each ancestor
+	if dir := strings.TrimSpace(repoPath); dir != "" {
+		for {
+			candidates = append(candidates,
+				filepath.Join(dir, "repos.yaml"),
+				filepath.Join(dir, "infrastructure", "tsctl", "repos.yaml"),
+				filepath.Join(dir, "tsctl", "repos.yaml"),
+			)
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	for _, path := range candidates {
 		if path != "" && fileExists(path) {
 			return path
 		}

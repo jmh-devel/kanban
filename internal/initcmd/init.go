@@ -266,7 +266,7 @@ func defaultTSCTLReposFile() string {
 func findRepoKeyInReposFile(path, slug string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 			return "", nil
 		}
 		return "", fmt.Errorf("read repos file: %w", err)

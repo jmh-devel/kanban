@@ -272,6 +272,7 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 	issue, _ := strconv.Atoi(r.URL.Query().Get("issue"))
 	preview, previewErr := agent.Preview(config, board.Repo.Slug, issue, runner, mode)
 	runnerCfg := config.Runners[runner]
+	requiresRepoKey := runnerCfg.Capabilities.RequiresRepoKey || runnerCfg.Kind == "tsctl_dispatch"
 	response := map[string]any{
 		"repo":              board.Repo.Slug,
 		"repo_key":          repoConfig.RepoKey,
@@ -281,7 +282,7 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 		"runners":           config.RunnerNames(),
 		"modes":             []string{"implement", "plan", "review", "audit"},
 		"preview":           preview,
-		"requires_repo_key": runnerCfg.Capabilities.RequiresRepoKey,
+		"requires_repo_key": requiresRepoKey,
 	}
 	if previewErr != nil {
 		response["error"] = previewErr.Error()

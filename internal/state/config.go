@@ -136,9 +136,9 @@ func SaveConfig(config Config) error {
 func (c Config) RunnerNames() []string {
 	names := make([]string, 0, len(c.Runners)+1)
 	seen := map[string]bool{}
-	for name, runner := range c.Runners {
-		if runner.Kind == "tsctl_dispatch" {
-			continue // tsctl is the controller platform, not a selectable runner
+	for name := range c.Runners {
+		if name == "tsctl" {
+			continue // "tsctl" is the controller platform name, not a selectable AI runner
 		}
 		names = append(names, name)
 		seen[name] = true

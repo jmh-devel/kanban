@@ -218,13 +218,16 @@ type reposYAML struct {
 	Repos []struct {
 		Key    string `yaml:"key"`
 		Github string `yaml:"github"`
+		Remote string `yaml:"remote"`
 	} `yaml:"repos"`
 }
 
 func discoverReposFile(configured string) string {
 	for _, path := range []string{
 		strings.TrimSpace(os.Getenv("TSCTL_REPOS_FILE")),
+		strings.TrimSpace(os.Getenv("REPOS_FILE")),
 		defaultTSCTLReposFile(),
+		"/etc/tsctl/repos.yaml",
 		strings.TrimSpace(configured),
 	} {
 		if path != "" && fileExists(path) {
@@ -255,14 +258,30 @@ func findRepoKeyInReposFile(path, slug string) (string, error) {
 		return "", fmt.Errorf("decode repos file: %w", err)
 	}
 	for _, entry := range parsed.Repos {
+		// match github: owner/repo field
 		if strings.TrimSpace(entry.Github) == slug {
 			return strings.TrimSpace(entry.Key), nil
+		}
+		// match remote: https://github.com/owner/repo.git (or without .git)
+		remote := strings.TrimSpace(entry.Remote)
+		if remote != "" {
+			remote = strings.TrimPrefix(remote, "https://github.com/")
+			remote = strings.TrimPrefix(remote, "git@github.com:")
+			remote = strings.TrimSuffix(remote, ".git")
+			if remote == slug {
+				return strings.TrimSpace(entry.Key), nil
+			}
 		}
 	}
 	return "", nil
 }
 
 func fileExists(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }

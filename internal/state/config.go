@@ -136,7 +136,10 @@ func SaveConfig(config Config) error {
 func (c Config) RunnerNames() []string {
 	names := make([]string, 0, len(c.Runners)+1)
 	seen := map[string]bool{}
-	for name := range c.Runners {
+	for name, runner := range c.Runners {
+		if runner.Kind == "tsctl_dispatch" {
+			continue // tsctl is the controller platform, not a selectable runner
+		}
 		names = append(names, name)
 		seen[name] = true
 	}
@@ -222,16 +225,6 @@ func DefaultConfig() Config {
 					SupportsPlanning:  true,
 					SupportsImplement: true,
 					SupportsReview:    true,
-				},
-			},
-			"tsctl": {
-				Kind: "tsctl_dispatch",
-				Capabilities: RunnerCapabilities{
-					SupportsPlanning:  true,
-					SupportsImplement: true,
-					SupportsReview:    true,
-					SupportsCancel:    true,
-					RequiresRepoKey:   true,
 				},
 			},
 		},

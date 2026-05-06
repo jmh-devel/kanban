@@ -25,6 +25,22 @@ func TestRunnerNamesIncludeDefaultAndManual(t *testing.T) {
 	}
 }
 
+func TestRunnerNamesExcludesTsctlDispatchKind(t *testing.T) {
+	config := Config{
+		Runners: map[string]RunnerConfig{
+			"claude": {Kind: "local_cli", Command: "claude"},
+			"tsctl":  {Kind: "tsctl_dispatch"},
+		},
+	}
+
+	got := config.RunnerNames()
+	for _, name := range got {
+		if name == "tsctl" {
+			t.Fatalf("RunnerNames() includes tsctl_dispatch runner %q; should be filtered out", name)
+		}
+	}
+}
+
 func TestRunnerUsesBuiltInDefaultWhenMissing(t *testing.T) {
 	config := Config{Runners: map[string]RunnerConfig{}}
 

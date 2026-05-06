@@ -934,7 +934,7 @@
 
     function setDispatchOptions(options) {
       const error = (options.error || "").trim();
-      const missingRepoKey = !(options.repo_key || "").trim();
+      const missingRepoKey = options.requires_repo_key && !(options.repo_key || "").trim();
 
       repoKey.value = options.repo_key || "";
       preview.value = options.preview || "";

@@ -34,7 +34,7 @@ jobs:
 
       - name: Run gitleaks
         run: |
-          go install github.com/gitleaks/gitleaks/v8@v8.24.2
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
           gitleaks detect --source . --redact --no-git
 
       - name: Build binary

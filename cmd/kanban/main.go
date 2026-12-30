@@ -566,7 +566,7 @@ func ensureRepoKey(ctx context.Context, startPath, repoSlug string) {
 	if err != nil {
 		return
 	}
-	key, err := initcmd.EnsureRepoKey(ctx, details.Slug, os.Stdout)
+	key, err := initcmd.EnsureRepoKey(ctx, details.Slug, details.RootPath, os.Stdout)
 	if err != nil || key == "" {
 		fmt.Fprintf(os.Stderr,
 			"kanban: no repo_key for %s; run: kanban config set-repo-key --repo %s --repo-key NAME\n",

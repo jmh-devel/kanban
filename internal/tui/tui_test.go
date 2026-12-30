@@ -123,6 +123,7 @@ func TestExpandContentIncludesFullBody(t *testing.T) {
 func TestBuildDispatchCommand(t *testing.T) {
 	board := github.Board{Repo: repo.Details{Slug: "jmh-devel/example", Name: "example"}}
 	config := state.DefaultConfig()
+	config.Runners["tsctl"] = state.RunnerConfig{Kind: "tsctl_dispatch"} // explicit for this test
 	config.Repos = map[string]state.RepoConfig{"jmh-devel/example": {RepoKey: "example"}}
 	got, err := buildDispatchCommand(config, board, 318, "tsctl", "implement")
 	if err != nil {
@@ -158,12 +159,12 @@ func TestDispatchUsesPreferredRunner(t *testing.T) {
 		Sections: []github.Section{{Title: "Backlog", Issues: []github.Issue{{Number: 318, Title: "Build dispatch"}}}},
 	}
 	config := state.DefaultConfig()
-	config.Repos = map[string]state.RepoConfig{"jmh-devel/example": {PreferredRunner: "tsctl"}}
+	config.Repos = map[string]state.RepoConfig{"jmh-devel/example": {PreferredRunner: "claude"}}
 
 	m := newModelWithConfig(board, nil, nil, nil, config)
 	runners := m.dispatchRunners()
-	if got := runners[m.dispatch.runnerIndex]; got != "tsctl" {
-		t.Fatalf("default runner = %q, want tsctl", got)
+	if got := runners[m.dispatch.runnerIndex]; got != "claude" {
+		t.Fatalf("default runner = %q, want claude", got)
 	}
 }
 
@@ -175,12 +176,12 @@ func TestDispatchEnterCallsBackend(t *testing.T) {
 	}
 	config := state.DefaultConfig()
 	config.Repos = map[string]state.RepoConfig{
-		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "tsctl", PreferredMode: "implement"},
+		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "claude", PreferredMode: "implement"},
 	}
 	called := false
 	dispatcher := func(_ context.Context, _ state.Config, request agent.Request) (agent.Result, error) {
 		called = true
-		if request.Repo != "jmh-devel/example" || request.Issue != 318 || request.Runner != "tsctl" || request.Mode != "implement" || request.ConfirmDuplicate {
+		if request.Repo != "jmh-devel/example" || request.Issue != 318 || request.Runner != "claude" || request.Mode != "implement" || request.ConfirmDuplicate {
 			t.Fatalf("request = %#v", request)
 		}
 		return agent.Result{Dispatch: state.Dispatch{
@@ -211,7 +212,7 @@ func TestDispatchEnterCallsBackend(t *testing.T) {
 		t.Fatalf("mode = %v, want board", got.mode)
 	}
 	issue := got.columns[0].issues[0]
-	if issue.Agent == nil || issue.Agent.Runner != "tsctl" || issue.Agent.Mode != "implement" {
+	if issue.Agent == nil || issue.Agent.Runner != "claude" || issue.Agent.Mode != "implement" {
 		t.Fatalf("issue agent status not updated: %#v", issue.Agent)
 	}
 }
@@ -224,7 +225,7 @@ func TestDispatchEnterAliasesCallBackend(t *testing.T) {
 	}
 	config := state.DefaultConfig()
 	config.Repos = map[string]state.RepoConfig{
-		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "tsctl", PreferredMode: "implement"},
+		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "claude", PreferredMode: "implement"},
 	}
 	for _, key := range []tea.KeyMsg{
 		{Type: tea.KeyCtrlM},
@@ -260,7 +261,7 @@ func TestDispatchDuplicateRequiresSecondEnter(t *testing.T) {
 	}
 	config := state.DefaultConfig()
 	config.Repos = map[string]state.RepoConfig{
-		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "tsctl", PreferredMode: "implement"},
+		"jmh-devel/example": {RepoKey: "example", PreferredRunner: "claude", PreferredMode: "implement"},
 	}
 	calls := 0
 	dispatcher := func(_ context.Context, _ state.Config, request agent.Request) (agent.Result, error) {
@@ -269,7 +270,7 @@ func TestDispatchDuplicateRequiresSecondEnter(t *testing.T) {
 			if request.ConfirmDuplicate {
 				t.Fatal("first dispatch unexpectedly confirmed duplicate")
 			}
-			return agent.Result{Duplicate: &agent.Duplicate{Runner: "tsctl", Mode: "implement", DispatchedAt: time.Date(2026, 5, 5, 11, 0, 0, 0, time.UTC)}}, nil
+			return agent.Result{Duplicate: &agent.Duplicate{Runner: "claude", Mode: "implement", DispatchedAt: time.Date(2026, 5, 5, 11, 0, 0, 0, time.UTC)}}, nil
 		}
 		if !request.ConfirmDuplicate {
 			t.Fatal("second dispatch did not confirm duplicate")

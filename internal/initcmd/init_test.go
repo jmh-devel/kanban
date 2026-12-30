@@ -191,7 +191,7 @@ repos:
 	}
 
 	var output bytes.Buffer
-	key, err := EnsureRepoKey(context.Background(), "jmh-devel/homeringai", &output)
+	key, err := EnsureRepoKey(context.Background(), "jmh-devel/homeringai", "", &output)
 	if err != nil {
 		t.Fatalf("EnsureRepoKey returned error: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestEnsureRepoKeyLeavesExistingConfigUnchanged(t *testing.T) {
 	}
 
 	var output bytes.Buffer
-	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", &output)
+	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", "", &output)
 	if err != nil {
 		t.Fatalf("EnsureRepoKey returned error: %v", err)
 	}
@@ -258,7 +258,7 @@ repos:
 		t.Fatalf("SaveConfig: %v", err)
 	}
 
-	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", ioDiscard{})
+	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", "", ioDiscard{})
 	if err != nil {
 		t.Fatalf("EnsureRepoKey returned error: %v", err)
 	}
@@ -281,7 +281,7 @@ repos:
 		t.Fatalf("write repos file: %v", err)
 	}
 
-	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", ioDiscard{})
+	key, err := EnsureRepoKey(context.Background(), "jmh-devel/example", "", ioDiscard{})
 	if err != nil {
 		t.Fatalf("EnsureRepoKey returned error: %v", err)
 	}

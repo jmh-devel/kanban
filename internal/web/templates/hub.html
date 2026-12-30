@@ -1,0 +1,1019 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kanband · Multi-Org Kanban Hub</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --bg-panel: #111827;
+    --bg-card: #161f33;
+    --bg-card-hover: #1c2740;
+    --bg-input: #0e1525;
+    --border: #24314a;
+    --border-strong: #354769;
+    --text: #e6edf7;
+    --text-muted: #8ea0bc;
+    --text-dim: #647694;
+    --accent: #60a5fa;
+    --accent-bg: rgba(96, 165, 250, 0.14);
+    --green: #34d399;
+    --green-bg: rgba(52, 211, 153, 0.14);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.14);
+    --purple: #a78bfa;
+    --purple-bg: rgba(167, 139, 250, 0.14);
+    --red: #f87171;
+    --red-bg: rgba(248, 113, 113, 0.14);
+    --radius: 10px;
+    --shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    font-size: 14px; line-height: 1.45;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select, textarea {
+    font-family: inherit; font-size: 13px; color: var(--text);
+  }
+  button {
+    cursor: pointer; border: 1px solid var(--border);
+    background: var(--bg-card); border-radius: 7px; padding: 6px 11px;
+    transition: background 0.12s, border-color 0.12s, transform 0.05s;
+  }
+  button:hover { background: var(--bg-card-hover); border-color: var(--border-strong); }
+  button.primary { background: #2563eb; border-color: #3b82f6; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #1d4ed8; }
+  button.danger { background: rgba(220, 38, 38, 0.18); border-color: rgba(248, 113, 113, 0.5); color: #fca5a5; }
+  button.danger:hover { background: rgba(220, 38, 38, 0.3); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
+  button.ghost:hover { background: rgba(255,255,255,0.06); color: var(--text); }
+  input, select, textarea {
+    background: var(--bg-input); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 10px; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+  .app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; overflow: hidden; }
+  .sidebar {
+    background: var(--bg-panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sb-header {
+    padding: 14px 14px 10px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .brand { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .tsctl-pill {
+    font-size: 11px; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--text-muted);
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .tsctl-pill.ok { border-color: rgba(52, 211, 153, 0.45); color: var(--green); background: var(--green-bg); }
+  .tsctl-pill.err { border-color: rgba(248, 113, 113, 0.4); color: var(--red); background: var(--red-bg); }
+  .sb-actions { display: flex; gap: 6px; }
+  .sb-actions button { flex: 1; padding: 5px 8px; font-size: 12px; }
+  .sb-search { width: 100%; }
+
+  .org-tree { flex: 1; overflow-y: auto; padding: 8px 8px 18px; }
+  .org-group { margin-bottom: 8px; }
+  .org-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 8px; border-radius: 7px; cursor: pointer; user-select: none;
+    color: var(--text); font-weight: 600; font-size: 12.5px;
+  }
+  .org-header:hover { background: rgba(255,255,255,0.04); }
+  .org-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .org-chev { color: var(--text-dim); font-size: 10px; width: 12px; text-align: center; }
+  .badge {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--text-muted); background: rgba(255,255,255,0.03);
+  }
+  .badge.gh { border-color: rgba(96, 165, 250, 0.35); color: #93c5fd; }
+  .badge.gitea { border-color: rgba(52, 211, 153, 0.4); color: #6ee7b7; }
+  .repo-list { padding-left: 10px; margin-top: 2px; display: flex; flex-direction: column; gap: 2px; }
+  .repo-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 9px; border-radius: 7px; cursor: pointer;
+    color: var(--text-muted); font-size: 13px; border: 1px solid transparent;
+  }
+  .repo-item:hover { background: rgba(255,255,255,0.04); color: var(--text); }
+  .repo-item.active {
+    background: var(--accent-bg); color: #fff; border-color: rgba(96, 165, 250, 0.4); font-weight: 600;
+  }
+  .repo-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .repo-count {
+    font-size: 11px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(255,255,255,0.06); color: var(--text-muted); flex-shrink: 0;
+  }
+  .repo-item.active .repo-count { background: rgba(96,165,250,0.3); color: #e0f2fe; }
+
+  .main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+  .topbar {
+    padding: 12px 18px; border-bottom: 1px solid var(--border);
+    background: var(--bg-panel); display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 10px;
+  }
+  .repo-title-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .repo-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .repo-title { font-size: 17px; font-weight: 700; margin: 0; }
+  .repo-meta { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .cache-pill {
+    font-size: 11.5px; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--text-muted);
+  }
+  .cache-pill.fresh { border-color: rgba(52, 211, 153, 0.4); color: var(--green); background: var(--green-bg); }
+  .cache-pill.etag { border-color: rgba(96, 165, 250, 0.45); color: var(--accent); background: var(--accent-bg); }
+  .cache-pill.stale { border-color: rgba(251, 191, 36, 0.5); color: var(--amber); background: var(--amber-bg); }
+
+  .filterbar {
+    padding: 10px 18px; border-bottom: 1px solid var(--border);
+    background: rgba(17, 24, 39, 0.65);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  }
+  .filterbar input[type="search"] { width: 250px; }
+  .filterbar select { max-width: 200px; }
+  .filter-stats { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+
+  .banner {
+    padding: 8px 18px; font-size: 12.5px; display: none; align-items: center; justify-content: space-between;
+  }
+  .banner.show { display: flex; }
+  .banner.warn { background: var(--amber-bg); color: var(--amber); border-bottom: 1px solid rgba(251,191,36,0.35); }
+  .banner.err { background: var(--red-bg); color: var(--red); border-bottom: 1px solid rgba(248,113,113,0.35); }
+
+  .board-wrap { flex: 1; overflow-x: auto; overflow-y: hidden; padding: 14px 18px 18px; }
+  .board {
+    display: grid; grid-template-columns: repeat(4, minmax(280px, 1fr));
+    gap: 14px; height: 100%; min-width: 1120px;
+  }
+  .lane {
+    background: rgba(17, 24, 39, 0.72); border: 1px solid var(--border);
+    border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .lane.drag-over { border-color: var(--accent); background: rgba(37, 99, 235, 0.12); }
+  .lane-header {
+    padding: 11px 13px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    font-weight: 700; font-size: 13px;
+  }
+  .lane-title { display: flex; align-items: center; gap: 7px; }
+  .lane-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .lane-backlog .lane-dot { background: #94a3b8; }
+  .lane-in-progress .lane-dot { background: var(--accent); }
+  .lane-review .lane-dot { background: var(--purple); }
+  .lane-done .lane-dot { background: var(--green); }
+  .lane-cards {
+    flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 9px;
+  }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: 9px; padding: 10px 11px; cursor: grab;
+    transition: border-color 0.12s, transform 0.08s, background 0.12s;
+  }
+  .card:hover { background: var(--bg-card-hover); border-color: var(--border-strong); }
+  .card.dragging { opacity: 0.45; }
+  .card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+  .card-num { font-size: 12px; font-weight: 700; color: var(--accent); }
+  .card-title { font-size: 13.5px; font-weight: 600; color: var(--text); margin-bottom: 7px; word-break: break-word; }
+  .card-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  .label-chip {
+    font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+  }
+  .card-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 11px; color: var(--text-muted); margin-top: 4px;
+  }
+  .agent-chip {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+    background: var(--purple-bg); color: var(--purple); border: 1px solid rgba(167,139,250,0.4);
+  }
+  .ms-header {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--text-dim); font-weight: 700; padding: 6px 2px 2px; border-bottom: 1px dashed var(--border);
+  }
+  .empty-state {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100%; color: var(--text-muted); text-align: center; gap: 10px; padding: 30px;
+  }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(4, 7, 15, 0.75); backdrop-filter: blur(3px);
+    display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--bg-panel); border: 1px solid var(--border-strong);
+    border-radius: 12px; width: min(640px, 100%); max-height: 90vh;
+    display: flex; flex-direction: column; box-shadow: var(--shadow); overflow: hidden;
+  }
+  .modal-head {
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .modal-head h3 { margin: 0; font-size: 15.5px; }
+  .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .modal-foot {
+    padding: 12px 18px; border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  pre.cmd-preview {
+    margin: 0; padding: 10px; border-radius: 8px; background: #070b14;
+    border: 1px solid var(--border); font-size: 12px; overflow-x: auto; color: #93c5fd;
+  }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 200;
+    background: #1e293b; border: 1px solid var(--border-strong); color: #fff;
+    padding: 10px 14px; border-radius: 9px; box-shadow: var(--shadow);
+    font-size: 13px; display: none; max-width: 420px;
+  }
+  .toast.show { display: block; }
+  .toast.err { border-color: var(--red); background: #3b1319; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="sb-header">
+      <div class="brand-row">
+        <div class="brand"><span class="dot"></span> kanband</div>
+        <a id="tsctlPill" class="tsctl-pill" href="http://127.0.0.1:58932/" target="_blank" rel="noopener">tsctl · checking…</a>
+      </div>
+      <div class="sb-actions">
+        <button id="btnAddAcct" title="Add GitHub or Gitea org/account">+ Org / Acct</button>
+        <button id="btnAddRepo" title="Register repository manually">+ Repo</button>
+        <button id="btnSync" title="Re-import tsctl repos.yaml & scan local .git folders">Sync</button>
+      </div>
+      <input id="repoFilter" class="sb-search" type="search" placeholder="Filter orgs & repos…">
+    </div>
+    <div id="orgTree" class="org-tree"></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="repo-title-wrap">
+        <div class="repo-title-row">
+          <h1 id="repoTitle" class="repo-title">Select a repository</h1>
+          <span id="repoProviderBadge" class="badge" style="display:none"></span>
+        </div>
+        <div id="repoMeta" class="repo-meta">Multi-org GitHub &amp; Gitea Kanban Hub</div>
+      </div>
+      <div class="topbar-right">
+        <span id="cachePill" class="cache-pill" style="display:none"></span>
+        <button id="btnRefresh" title="Conditional refresh using ETag (r)" disabled>Refresh</button>
+        <button id="btnNewIssue" class="primary" title="Create new issue (n)" disabled>+ New Issue</button>
+      </div>
+    </header>
+
+    <div class="filterbar">
+      <input id="issueSearch" type="search" placeholder="Search issues (#num, title, body)… (/)">
+      <select id="milestoneFilter"><option value="">All milestones</option></select>
+      <select id="labelFilter"><option value="">All labels</option></select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--text-muted);cursor:pointer;">
+        <input id="groupToggle" type="checkbox"> Group by milestone
+      </label>
+      <span id="filterStats" class="filter-stats"></span>
+    </div>
+
+    <div id="banner" class="banner"></div>
+
+    <section class="board-wrap">
+      <div id="boardContainer" style="height:100%">
+        <div class="empty-state">
+          <div style="font-size:18px;font-weight:700;color:var(--text)">Welcome to kanband</div>
+          <div>Pick any organization &amp; repository on the left to load its cached Kanban board.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Create Issue Modal -->
+<div id="modalCreate" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="createTitle">New Issue</h3>
+      <button class="ghost" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>Title</label><input id="ciTitle" type="text" placeholder="Concise issue summary"></div>
+      <div class="field-row">
+        <div class="field">
+          <label>Initial Lane</label>
+          <select id="ciLane">
+            <option value="backlog">Backlog</option>
+            <option value="in-progress">In Progress</option>
+            <option value="review">Review</option>
+          </select>
+        </div>
+        <div class="field"><label>Labels (comma-separated)</label><input id="ciLabels" type="text" placeholder="bug, p1, ci-cd-ro"></div>
+      </div>
+      <div class="field"><label>Description (Markdown)</label><textarea id="ciBody" rows="7" placeholder="Context, acceptance criteria, references…"></textarea></div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModals()">Cancel</button>
+      <button id="btnSubmitCreate" class="primary">Create Issue</button>
+    </div>
+  </div>
+</div>
+
+<!-- Issue Detail / Edit / Dispatch Modal -->
+<div id="modalIssue" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="eiHeader">Issue</h3>
+      <div style="display:flex;align-items:center;gap:8px">
+        <a id="eiExternalLink" href="#" target="_blank" rel="noopener" style="font-size:12px">Open in Forge ↗</a>
+        <button class="ghost" onclick="closeModals()">✕</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>Title</label><input id="eiTitle" type="text"></div>
+      <div class="field-row">
+        <div class="field">
+          <label>Move Lane</label>
+          <select id="eiLane">
+            <option value="backlog">Backlog</option>
+            <option value="in-progress">In Progress</option>
+            <option value="review">Review</option>
+            <option value="done">Done (Close)</option>
+          </select>
+        </div>
+        <div class="field"><label>Labels (comma-separated)</label><input id="eiLabels" type="text"></div>
+      </div>
+      <div class="field"><label>Body</label><textarea id="eiBody" rows="8"></textarea></div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-weight:700;font-size:12.5px;color:var(--purple)">Agent Dispatch (tsctl / local runners)</div>
+        <div class="field-row">
+          <div class="field"><label>Runner</label><select id="dpRunner"></select></div>
+          <div class="field"><label>Mode</label><select id="dpMode"></select></div>
+        </div>
+        <pre id="dpPreview" class="cmd-preview">Loading dispatch preview…</pre>
+        <div style="display:flex;justify-content:flex-end">
+          <button id="btnRunDispatch" class="primary">Dispatch Agent</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModals()">Close</button>
+      <button id="btnSaveIssue" class="primary">Save Changes</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Account / Organization Modal -->
+<div id="modalAccount" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Add Organization or Account</h3>
+      <button class="ghost" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-row">
+        <div class="field"><label>Account / Org Name</label><input id="acName" type="text" placeholder="e.g. tacitsoft or jmh-devel"></div>
+        <div class="field">
+          <label>Kind</label>
+          <select id="acKind"><option value="org">Organization</option><option value="user">Personal Account</option></select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Forge Provider</label>
+          <select id="acProvider">
+            <option value="github">GitHub</option>
+            <option value="gitea">Gitea (Self-Hosted)</option>
+          </select>
+        </div>
+        <div class="field"><label>Token Env Var (optional, no secrets stored)</label><input id="acTokenEnv" type="text" placeholder="GH_TOKEN or GITEA_TOKEN"></div>
+      </div>
+      <div class="field"><label>API Base URL</label><input id="acBaseURL" type="text" value="https://api.github.com" placeholder="https://api.github.com or https://gitea.tacitsoft.dev"></div>
+      <label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">
+        <input id="acDiscover" type="checkbox" checked> Auto-discover repositories via forge API
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModals()">Cancel</button>
+      <button id="btnSubmitAccount" class="primary">Save Account</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Manual Repo Modal -->
+<div id="modalRepo" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Register Repository</h3>
+      <button class="ghost" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>Repository Slug (owner/name)</label><input id="arSlug" type="text" placeholder="tacitness/dagobah-infra"></div>
+      <div class="field-row">
+        <div class="field"><label>Parent Account</label><select id="arAccount"></select></div>
+        <div class="field"><label>tsctl Repo Key (optional)</label><input id="arKey" type="text" placeholder="dagobah-infra"></div>
+      </div>
+      <div class="field"><label>Local Clone Path (optional)</label><input id="arLocalPath" type="text" placeholder="/data/src/tacitsoft/infrastructure/dagobah-infra"></div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModals()">Cancel</button>
+      <button id="btnSubmitRepo" class="primary">Save Repository</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const state = {
+  catalog: { accounts: [], repos: [], tsctl_server_url: 'http://127.0.0.1:58932' },
+  collapsedOrgs: new Set(),
+  currentSlug: '',
+  currentBoardResp: null,
+  editingIssue: null,
+  editingLane: 'backlog',
+  dragPayload: null
+};
+
+const LANES = [
+  { id: 'backlog', title: 'Backlog', cls: 'lane-backlog' },
+  { id: 'in-progress', title: 'In Progress', cls: 'lane-in-progress' },
+  { id: 'review', title: 'Review', cls: 'lane-review' },
+  { id: 'done', title: 'Done', cls: 'lane-done' }
+];
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+let toastTimer = null;
+function toast(msg, isErr = false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = 'toast'; }, 3800);
+}
+
+function setBanner(msg, type = 'warn') {
+  const el = document.getElementById('banner');
+  if (!msg) { el.className = 'banner'; el.textContent = ''; return; }
+  el.className = 'banner show ' + type;
+  el.textContent = msg;
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error(data.error || text || ('HTTP ' + res.status));
+  return data;
+}
+
+async function loadTsctlStatus() {
+  const pill = document.getElementById('tsctlPill');
+  try {
+    const st = await api('/api/tsctl/status');
+    if (st.url) pill.href = st.url + '/';
+    if (st.reachable) {
+      const ver = st.health && st.health.version ? st.health.version : 'online';
+      pill.textContent = 'tsctl · ' + ver;
+      pill.className = 'tsctl-pill ok';
+    } else {
+      pill.textContent = 'tsctl · offline';
+      pill.className = 'tsctl-pill err';
+    }
+  } catch {
+    pill.textContent = 'tsctl · offline';
+    pill.className = 'tsctl-pill err';
+  }
+}
+
+async function loadCatalog(selectInitial = false) {
+  const data = await api('/api/catalog');
+  state.catalog = data;
+  renderOrgTree();
+  populateAccountDropdown();
+
+  if (selectInitial) {
+    const hashSlug = decodeURIComponent((location.hash || '').replace(/^#\/?/, ''));
+    const valid = slug => data.repos.some(r => r.slug.toLowerCase() === slug.toLowerCase());
+    if (hashSlug && valid(hashSlug)) {
+      selectRepo(data.repos.find(r => r.slug.toLowerCase() === hashSlug.toLowerCase()).slug);
+    } else if (valid('tacitness/dagobah-infra')) {
+      selectRepo('tacitness/dagobah-infra');
+    } else if (data.repos.length > 0) {
+      selectRepo(data.repos[0].slug);
+    }
+  }
+}
+
+function renderOrgTree() {
+  const q = document.getElementById('repoFilter').value.trim().toLowerCase();
+  const container = document.getElementById('orgTree');
+  const reposByAcct = {};
+  for (const r of state.catalog.repos || []) {
+    const key = (r.account_id || r.slug.split('/')[0]).toLowerCase();
+    (reposByAcct[key] ||= []).push(r);
+  }
+
+  let html = '';
+  for (const acct of state.catalog.accounts || []) {
+    const key = acct.id.toLowerCase();
+    let repos = (reposByAcct[key] || []).filter(r =>
+      !q || r.slug.toLowerCase().includes(q) || (r.purpose || '').toLowerCase().includes(q)
+    );
+    if (q && repos.length === 0 && !acct.name.toLowerCase().includes(q)) continue;
+    const collapsed = !q && state.collapsedOrgs.has(key);
+    const provCls = acct.provider === 'gitea' ? 'gitea' : 'gh';
+
+    html += `<div class="org-group">
+      <div class="org-header" onclick="toggleOrg('${esc(key)}')">
+        <div class="org-left">
+          <span class="org-chev">${collapsed ? '▸' : '▾'}</span>
+          <span>${esc(acct.name)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px">
+          <span class="badge ${provCls}">${esc(acct.provider)}</span>
+          <span class="badge">${repos.length}</span>
+        </div>
+      </div>`;
+    if (!collapsed) {
+      html += `<div class="repo-list">`;
+      for (const r of repos) {
+        const active = r.slug.toLowerCase() === state.currentSlug.toLowerCase() ? ' active' : '';
+        const countBadge = r.has_cache ? `<span class="repo-count" title="Cached open issues">${r.open_count}</span>` : '';
+        html += `<div class="repo-item${active}" onclick="selectRepo('${esc(r.slug)}')" title="${esc(r.purpose || r.local_path || r.slug)}">
+          <span class="repo-name">${esc(r.name)}</span>${countBadge}
+        </div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+  container.innerHTML = html || `<div style="padding:16px;color:var(--text-dim);text-align:center">No matching repositories</div>`;
+}
+
+function toggleOrg(key) {
+  if (state.collapsedOrgs.has(key)) state.collapsedOrgs.delete(key);
+  else state.collapsedOrgs.add(key);
+  renderOrgTree();
+}
+
+function populateAccountDropdown() {
+  const sel = document.getElementById('arAccount');
+  sel.innerHTML = (state.catalog.accounts || []).map(a =>
+    `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.provider)})</option>`
+  ).join('');
+}
+
+async function selectRepo(slug, forceRefresh = false) {
+  state.currentSlug = slug;
+  if (location.hash !== '#/' + encodeURIComponent(slug)) {
+    history.replaceState(null, '', '#/' + slug);
+  }
+  renderOrgTree();
+  document.getElementById('repoTitle').textContent = slug;
+  document.getElementById('btnRefresh').disabled = false;
+  document.getElementById('btnNewIssue').disabled = false;
+  setBanner('');
+  document.getElementById('boardContainer').innerHTML = `<div class="empty-state">Loading ${esc(slug)}…</div>`;
+
+  const groupBy = document.getElementById('groupToggle').checked ? 'milestone' : 'lane';
+  try {
+    const resp = await api(`/api/board?repo=${encodeURIComponent(slug)}&refresh=${forceRefresh ? '1' : '0'}&group_by=${groupBy}`);
+    state.currentBoardResp = resp;
+    updateRepoHeader(resp);
+    populateFilters(resp.board);
+    renderBoard();
+    // Refresh catalog counts quietly so sidebar badge stays accurate
+    api('/api/catalog').then(c => { state.catalog = c; renderOrgTree(); }).catch(() => {});
+  } catch (err) {
+    setBanner('Failed to load board: ' + err.message, 'err');
+    document.getElementById('boardContainer').innerHTML = `<div class="empty-state">Could not load ${esc(slug)}<br><small>${esc(err.message)}</small></div>`;
+  }
+}
+
+function updateRepoHeader(resp) {
+  const entry = resp.repo_entry || {};
+  const badge = document.getElementById('repoProviderBadge');
+  badge.style.display = 'inline-block';
+  badge.textContent = entry.provider || 'github';
+  badge.className = 'badge ' + (entry.provider === 'gitea' ? 'gitea' : 'gh');
+
+  const metaParts = [];
+  if (entry.local_path) metaParts.push(`<span>📁 ${esc(entry.local_path)}</span>`);
+  if (entry.default_branch) metaParts.push(`<span>⎇ ${esc(entry.default_branch)}</span>`);
+  if (entry.purpose) metaParts.push(`<span>${esc(entry.purpose)}</span>`);
+  document.getElementById('repoMeta').innerHTML = metaParts.join(' · ') || 'Registered repository';
+
+  const pill = document.getElementById('cachePill');
+  pill.style.display = 'inline-block';
+  const fetched = resp.fetched_at ? new Date(resp.fetched_at).toLocaleTimeString() : 'now';
+  if (resp.stale) {
+    pill.className = 'cache-pill stale';
+    pill.textContent = `STALE cache · ${fetched}`;
+    if (resp.stale_warning) setBanner(resp.stale_warning, 'warn');
+  } else if (resp.etag_hit) {
+    pill.className = 'cache-pill etag';
+    pill.textContent = `304 ETag (0 quota) · ${fetched}`;
+  } else if (resp.cached) {
+    pill.className = 'cache-pill fresh';
+    pill.textContent = `Cached · ${fetched}`;
+  } else {
+    pill.className = 'cache-pill fresh';
+    pill.textContent = `Live · ${fetched}`;
+  }
+}
+
+function allBoardIssues(board) {
+  const out = [];
+  for (const sec of (board.sections || [])) {
+    for (const iss of (sec.issues || [])) out.push(iss);
+  }
+  return out;
+}
+
+function populateFilters(board) {
+  const msSet = new Set();
+  const lbSet = new Set();
+  for (const iss of allBoardIssues(board)) {
+    if (iss.milestone && iss.milestone.title) msSet.add(iss.milestone.title);
+    for (const l of (iss.labels || [])) lbSet.add(l.name);
+  }
+  const msSel = document.getElementById('milestoneFilter');
+  const prevMs = msSel.value;
+  msSel.innerHTML = `<option value="">All milestones</option>` +
+    [...msSet].sort().map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  if (msSet.has(prevMs)) msSel.value = prevMs;
+
+  const lbSel = document.getElementById('labelFilter');
+  const prevLb = lbSel.value;
+  lbSel.innerHTML = `<option value="">All labels</option>` +
+    [...lbSet].sort().map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
+  if (lbSet.has(prevLb)) lbSel.value = prevLb;
+}
+
+function matchesFilter(iss) {
+  const q = document.getElementById('issueSearch').value.trim().toLowerCase();
+  const ms = document.getElementById('milestoneFilter').value;
+  const lb = document.getElementById('labelFilter').value;
+  if (ms && (!iss.milestone || iss.milestone.title !== ms)) return false;
+  if (lb && !(iss.labels || []).some(l => l.name === lb)) return false;
+  if (q) {
+    const hay = `#${iss.number} ${iss.title || ''} ${iss.body || ''} ${(iss.labels || []).map(l => l.name).join(' ')}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function renderCard(iss, laneId) {
+  const labels = (iss.labels || []).filter(l => !l.name.startsWith('kanban:')).slice(0, 5).map(l => {
+    const style = l.color ? `style="border-color:#${esc(l.color)}66;background:#${esc(l.color)}22;color:#e6edf7"` : '';
+    return `<span class="label-chip" ${style}>${esc(l.name)}</span>`;
+  }).join('');
+  const ms = iss.milestone && iss.milestone.title ? `<span>🎯 ${esc(iss.milestone.title)}</span>` : '<span></span>';
+  const agentChip = iss.agent ? `<span class="agent-chip">${esc(iss.agent.runner)} · ${esc(iss.agent.status)}</span>` : '';
+  return `<div class="card" draggable="true" data-issue="${iss.number}" data-lane="${laneId}"
+    ondragstart="onDragStart(event, ${iss.number}, '${laneId}')"
+    ondragend="onDragEnd(event)"
+    onclick="openIssueModal(${iss.number}, '${laneId}')">
+    <div class="card-top">
+      <span class="card-num">#${iss.number}</span>
+      ${agentChip}
+    </div>
+    <div class="card-title">${esc(iss.title)}</div>
+    ${labels ? `<div class="card-labels">${labels}</div>` : ''}
+    <div class="card-foot">${ms}</div>
+  </div>`;
+}
+
+function renderBoard() {
+  if (!state.currentBoardResp || !state.currentBoardResp.board) return;
+  const board = state.currentBoardResp.board;
+  const sectionsByTitle = {};
+  for (const s of (board.sections || [])) sectionsByTitle[s.title.toLowerCase()] = s;
+
+  let shown = 0, total = 0;
+  const groupByMs = document.getElementById('groupToggle').checked;
+  let html = '<div class="board">';
+  for (const lane of LANES) {
+    const sec = sectionsByTitle[lane.title.toLowerCase()] || { issues: [], sections: [] };
+    const allInLane = sec.issues || [];
+    total += allInLane.length;
+    const filtered = allInLane.filter(matchesFilter);
+    shown += filtered.length;
+
+    let cardsHtml = '';
+    if (groupByMs && sec.sections && sec.sections.length > 0) {
+      for (const sub of sec.sections) {
+        const subFiltered = (sub.issues || []).filter(matchesFilter);
+        if (subFiltered.length === 0) continue;
+        cardsHtml += `<div class="ms-header">${esc(sub.title)} (${subFiltered.length})</div>`;
+        cardsHtml += subFiltered.map(i => renderCard(i, lane.id)).join('');
+      }
+    } else {
+      cardsHtml = filtered.map(i => renderCard(i, lane.id)).join('');
+    }
+    if (!cardsHtml) {
+      cardsHtml = `<div style="color:var(--text-dim);font-size:12px;text-align:center;padding:24px 8px">No issues</div>`;
+    }
+    html += `<div class="lane ${lane.cls}" data-lane="${lane.id}"
+      ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event, '${lane.id}')">
+      <div class="lane-header">
+        <span class="lane-title"><span class="lane-dot"></span>${esc(lane.title)}</span>
+        <span class="badge">${filtered.length}</span>
+      </div>
+      <div class="lane-cards">${cardsHtml}</div>
+    </div>`;
+  }
+  html += '</div>';
+  document.getElementById('boardContainer').innerHTML = html;
+  document.getElementById('filterStats').textContent = `Showing ${shown} of ${total} issues`;
+}
+
+function onDragStart(e, issueNum, fromLane) {
+  state.dragPayload = { issue: issueNum, fromLane };
+  e.currentTarget.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+}
+function onDragEnd(e) { e.currentTarget.classList.remove('dragging'); }
+function onDragOver(e) { e.preventDefault(); e.currentTarget.classList.add('drag-over'); }
+function onDragLeave(e) { e.currentTarget.classList.remove('drag-over'); }
+async function onDrop(e, targetLane) {
+  e.preventDefault();
+  e.currentTarget.classList.remove('drag-over');
+  if (!state.dragPayload || state.dragPayload.fromLane === targetLane) return;
+  const issueNum = state.dragPayload.issue;
+  state.dragPayload = null;
+  try {
+    toast(`Moving #${issueNum} → ${targetLane}…`);
+    await api('/api/issues/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: state.currentSlug, issue: issueNum, lane: targetLane })
+    });
+    toast(`Moved #${issueNum} to ${targetLane}`);
+    await selectRepo(state.currentSlug, true);
+  } catch (err) {
+    toast('Move failed: ' + err.message, true);
+  }
+}
+
+function closeModals() {
+  document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open'));
+}
+
+function openIssueModal(issueNum, laneId) {
+  const board = state.currentBoardResp.board;
+  const iss = allBoardIssues(board).find(i => i.number === issueNum);
+  if (!iss) return;
+  state.editingIssue = iss;
+  state.editingLane = laneId;
+
+  document.getElementById('eiHeader').textContent = `${state.currentSlug} #${iss.number}`;
+  document.getElementById('eiExternalLink').href = iss.url || '#';
+  document.getElementById('eiTitle').value = iss.title || '';
+  document.getElementById('eiLane').value = laneId;
+  document.getElementById('eiLabels').value = (iss.labels || []).map(l => l.name).join(', ');
+  document.getElementById('eiBody').value = iss.body || '';
+  document.getElementById('modalIssue').classList.add('open');
+  loadDispatchOptions(issueNum);
+}
+
+async function loadDispatchOptions(issueNum, runner = '', mode = '') {
+  const pre = document.getElementById('dpPreview');
+  pre.textContent = 'Loading dispatch preview…';
+  try {
+    const q = new URLSearchParams({ repo: state.currentSlug, issue: String(issueNum) });
+    if (runner) q.set('runner', runner);
+    if (mode) q.set('mode', mode);
+    const opt = await api('/api/dispatch/options?' + q.toString());
+    const rSel = document.getElementById('dpRunner');
+    rSel.innerHTML = (opt.runners || []).map(r => `<option value="${esc(r)}"${r === opt.runner ? ' selected' : ''}>${esc(r)}</option>`).join('');
+    const mSel = document.getElementById('dpMode');
+    mSel.innerHTML = (opt.modes || []).map(m => `<option value="${esc(m)}"${m === opt.mode ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    pre.textContent = opt.error ? ('⚠ ' + opt.error) : (opt.preview || '(no preview)');
+  } catch (err) {
+    pre.textContent = 'Dispatch options unavailable: ' + err.message;
+  }
+}
+
+document.getElementById('dpRunner').addEventListener('change', () => {
+  if (state.editingIssue) loadDispatchOptions(state.editingIssue.number, document.getElementById('dpRunner').value, document.getElementById('dpMode').value);
+});
+document.getElementById('dpMode').addEventListener('change', () => {
+  if (state.editingIssue) loadDispatchOptions(state.editingIssue.number, document.getElementById('dpRunner').value, document.getElementById('dpMode').value);
+});
+
+document.getElementById('btnSaveIssue').addEventListener('click', async () => {
+  const iss = state.editingIssue;
+  if (!iss) return;
+  const newTitle = document.getElementById('eiTitle').value.trim();
+  const newBody = document.getElementById('eiBody').value;
+  const newLane = document.getElementById('eiLane').value;
+  const labels = document.getElementById('eiLabels').value.split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    await api('/api/issues/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: state.currentSlug, issue: iss.number, title: newTitle, body: newBody, labels })
+    });
+    if (newLane !== state.editingLane) {
+      await api('/api/issues/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo: state.currentSlug, issue: iss.number, lane: newLane })
+      });
+    }
+    closeModals();
+    toast(`Updated #${iss.number}`);
+    await selectRepo(state.currentSlug, true);
+  } catch (err) {
+    toast('Save failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnRunDispatch').addEventListener('click', async () => {
+  const iss = state.editingIssue;
+  if (!iss) return;
+  try {
+    toast(`Dispatching agent for #${iss.number}…`);
+    await api('/api/dispatch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo: state.currentSlug,
+        issue: iss.number,
+        runner: document.getElementById('dpRunner').value,
+        mode: document.getElementById('dpMode').value
+      })
+    });
+    closeModals();
+    toast(`Dispatched #${iss.number}`);
+    await selectRepo(state.currentSlug, true);
+  } catch (err) {
+    toast('Dispatch failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnNewIssue').addEventListener('click', () => {
+  document.getElementById('createTitle').textContent = `New Issue · ${state.currentSlug}`;
+  document.getElementById('ciTitle').value = '';
+  document.getElementById('ciBody').value = '';
+  document.getElementById('ciLabels').value = '';
+  document.getElementById('ciLane').value = 'backlog';
+  document.getElementById('modalCreate').classList.add('open');
+  document.getElementById('ciTitle').focus();
+});
+
+document.getElementById('btnSubmitCreate').addEventListener('click', async () => {
+  const title = document.getElementById('ciTitle').value.trim();
+  if (!title) { toast('Title is required', true); return; }
+  const labels = document.getElementById('ciLabels').value.split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    const res = await api('/api/issues/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo: state.currentSlug,
+        title,
+        body: document.getElementById('ciBody').value,
+        labels,
+        lane: document.getElementById('ciLane').value
+      })
+    });
+    closeModals();
+    toast(`Created #${res.issue.number}`);
+    await selectRepo(state.currentSlug, true);
+  } catch (err) {
+    toast('Create failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnAddAcct').addEventListener('click', () => {
+  document.getElementById('acName').value = '';
+  document.getElementById('acProvider').value = 'github';
+  document.getElementById('acBaseURL').value = 'https://api.github.com';
+  document.getElementById('acTokenEnv').value = '';
+  document.getElementById('modalAccount').classList.add('open');
+  document.getElementById('acName').focus();
+});
+
+document.getElementById('acProvider').addEventListener('change', e => {
+  const base = document.getElementById('acBaseURL');
+  const tok = document.getElementById('acTokenEnv');
+  if (e.target.value === 'gitea') {
+    base.value = 'https://gitea.tacitsoft.dev';
+    if (!tok.value) tok.value = 'GITEA_TOKEN';
+  } else {
+    base.value = 'https://api.github.com';
+    if (tok.value === 'GITEA_TOKEN') tok.value = '';
+  }
+});
+
+document.getElementById('btnSubmitAccount').addEventListener('click', async () => {
+  const name = document.getElementById('acName').value.trim();
+  if (!name) { toast('Account/org name is required', true); return; }
+  try {
+    const res = await api('/api/accounts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        kind: document.getElementById('acKind').value,
+        provider: document.getElementById('acProvider').value,
+        base_url: document.getElementById('acBaseURL').value.trim(),
+        token_env: document.getElementById('acTokenEnv').value.trim(),
+        discover_repos: document.getElementById('acDiscover').checked
+      })
+    });
+    closeModals();
+    toast(`Saved ${name} (${res.discovered_repos || 0} repos discovered)`);
+    await loadCatalog(false);
+  } catch (err) {
+    toast('Add account failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnAddRepo').addEventListener('click', () => {
+  document.getElementById('arSlug').value = '';
+  document.getElementById('arKey').value = '';
+  document.getElementById('arLocalPath').value = '';
+  document.getElementById('modalRepo').classList.add('open');
+  document.getElementById('arSlug').focus();
+});
+
+document.getElementById('btnSubmitRepo').addEventListener('click', async () => {
+  const slug = document.getElementById('arSlug').value.trim();
+  if (!slug.includes('/')) { toast('Slug must be owner/name', true); return; }
+  try {
+    await api('/api/repos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug,
+        account_id: document.getElementById('arAccount').value,
+        repo_key: document.getElementById('arKey').value.trim(),
+        local_path: document.getElementById('arLocalPath').value.trim()
+      })
+    });
+    closeModals();
+    toast(`Registered ${slug}`);
+    await loadCatalog(false);
+    selectRepo(slug);
+  } catch (err) {
+    toast('Add repo failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnSync').addEventListener('click', async () => {
+  try {
+    toast('Syncing repos.yaml & local git roots…');
+    const res = await api('/api/catalog/sync', { method: 'POST' });
+    toast(`Synced: ${res.repos} repos across ${res.accounts} accounts`);
+    await loadCatalog(false);
+  } catch (err) {
+    toast('Sync failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnRefresh').addEventListener('click', () => {
+  if (state.currentSlug) selectRepo(state.currentSlug, true);
+});
+document.getElementById('repoFilter').addEventListener('input', renderOrgTree);
+document.getElementById('issueSearch').addEventListener('input', renderBoard);
+document.getElementById('milestoneFilter').addEventListener('change', renderBoard);
+document.getElementById('labelFilter').addEventListener('change', renderBoard);
+document.getElementById('groupToggle').addEventListener('change', () => {
+  if (state.currentSlug) selectRepo(state.currentSlug, false);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeModals(); return; }
+  const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.key === '/') { e.preventDefault(); document.getElementById('issueSearch').focus(); }
+  else if (e.key === 'r' && state.currentSlug) { selectRepo(state.currentSlug, true); }
+  else if (e.key === 'n' && state.currentSlug) { document.getElementById('btnNewIssue').click(); }
+});
+
+window.addEventListener('hashchange', () => {
+  const slug = decodeURIComponent((location.hash || '').replace(/^#\/?/, ''));
+  if (slug && slug !== state.currentSlug) selectRepo(slug);
+});
+
+loadTsctlStatus();
+setInterval(loadTsctlStatus, 30000);
+loadCatalog(true);
+</script>
+</body>
+</html>

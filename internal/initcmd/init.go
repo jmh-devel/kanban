@@ -166,9 +166,10 @@ func EnsureLaneLabels(ctx context.Context, slug string, stdout io.Writer) error 
 
 // EnsureRepoKey checks if a repo_key is configured for slug; if not, it tries
 // to discover the key from tsctl's repos.yaml and saves it automatically.
+// repoPath is the local working directory (used to walk up and find repos.yaml).
 // It returns the configured or discovered key, or "" when no matching entry was
 // found. Missing repos.yaml files and missing entries are non-fatal.
-func EnsureRepoKey(ctx context.Context, slug string, stdout io.Writer) (string, error) {
+func EnsureRepoKey(ctx context.Context, slug, repoPath string, stdout io.Writer) (string, error) {
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -186,7 +187,7 @@ func EnsureRepoKey(ctx context.Context, slug string, stdout io.Writer) (string, 
 		return key, nil
 	}
 
-	reposFile := discoverReposFile(repoConfig.ReposFile)
+	reposFile := discoverReposFile(repoPath, repoConfig.ReposFile)
 	if reposFile == "" {
 		return "", nil
 	}
@@ -218,15 +219,35 @@ type reposYAML struct {
 	Repos []struct {
 		Key    string `yaml:"key"`
 		Github string `yaml:"github"`
+		Remote string `yaml:"remote"`
 	} `yaml:"repos"`
 }
 
-func discoverReposFile(configured string) string {
-	for _, path := range []string{
+func discoverReposFile(repoPath, configured string) string {
+	candidates := []string{
 		strings.TrimSpace(os.Getenv("TSCTL_REPOS_FILE")),
-		defaultTSCTLReposFile(),
+		strings.TrimSpace(os.Getenv("REPOS_FILE")),
 		strings.TrimSpace(configured),
-	} {
+		defaultTSCTLReposFile(),
+		"/etc/tsctl/repos.yaml",
+	}
+	// walk up from repoPath looking for repos.yaml in parent directories
+	// and common tsctl sibling locations under each ancestor
+	if dir := strings.TrimSpace(repoPath); dir != "" {
+		for {
+			candidates = append(candidates,
+				filepath.Join(dir, "repos.yaml"),
+				filepath.Join(dir, "infrastructure", "tsctl", "repos.yaml"),
+				filepath.Join(dir, "tsctl", "repos.yaml"),
+			)
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	for _, path := range candidates {
 		if path != "" && fileExists(path) {
 			return path
 		}
@@ -245,7 +266,7 @@ func defaultTSCTLReposFile() string {
 func findRepoKeyInReposFile(path, slug string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 			return "", nil
 		}
 		return "", fmt.Errorf("read repos file: %w", err)
@@ -255,14 +276,30 @@ func findRepoKeyInReposFile(path, slug string) (string, error) {
 		return "", fmt.Errorf("decode repos file: %w", err)
 	}
 	for _, entry := range parsed.Repos {
+		// match github: owner/repo field
 		if strings.TrimSpace(entry.Github) == slug {
 			return strings.TrimSpace(entry.Key), nil
+		}
+		// match remote: https://github.com/owner/repo.git (or without .git)
+		remote := strings.TrimSpace(entry.Remote)
+		if remote != "" {
+			remote = strings.TrimPrefix(remote, "https://github.com/")
+			remote = strings.TrimPrefix(remote, "git@github.com:")
+			remote = strings.TrimSuffix(remote, ".git")
+			if remote == slug {
+				return strings.TrimSpace(entry.Key), nil
+			}
 		}
 	}
 	return "", nil
 }
 
 func fileExists(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }

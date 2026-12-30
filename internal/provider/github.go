@@ -22,55 +22,108 @@ import (
 
 const defaultGitHubAPIBase = "https://api.github.com"
 
+type cachedTokenEntry struct {
+	token string
+	at    time.Time
+}
+
 type GitHubProvider struct {
 	httpClient *http.Client
 	ghClient   *github.Client
 
-	tokenMu     sync.Mutex
-	cachedToken string
-	tokenAt     time.Time
+	tokenMu      sync.Mutex
+	cachedTokens map[string]cachedTokenEntry
 }
 
 func NewGitHubProvider() *GitHubProvider {
 	return &GitHubProvider{
-		httpClient: &http.Client{Timeout: 25 * time.Second},
-		ghClient:   github.NewClient(),
+		httpClient:   &http.Client{Timeout: 25 * time.Second},
+		ghClient:     github.NewClient(),
+		cachedTokens: make(map[string]cachedTokenEntry),
 	}
 }
 
 func (p *GitHubProvider) Kind() string { return KindGitHub }
 
-func (p *GitHubProvider) resolveToken(ctx context.Context, tokenEnv string) (string, error) {
+// githubHostname extracts the gh CLI hostname for a GitHub or GitHub Enterprise base URL.
+// Returns "" for standard github.com / api.github.com.
+func githubHostname(baseURL string) string {
+	b := strings.TrimSpace(baseURL)
+	if b == "" {
+		return ""
+	}
+	u, err := url.Parse(b)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "github.com" || host == "api.github.com" {
+		return ""
+	}
+	return host
+}
+
+// githubWebBase derives the browser base URL from a GitHub.com or GHES API base URL.
+func githubWebBase(baseURL string) string {
+	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if b == "" || strings.EqualFold(b, defaultGitHubAPIBase) {
+		return "https://github.com"
+	}
+	b = strings.TrimSuffix(b, "/api/v3")
+	return b
+}
+
+func (p *GitHubProvider) resolveToken(ctx context.Context, tokenEnv, baseURL string) (string, error) {
 	if envName := strings.TrimSpace(tokenEnv); envName != "" {
 		if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
 			return val, nil
 		}
 	}
-	for _, envName := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
-		if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
-			return val, nil
+	host := githubHostname(baseURL)
+	if host == "" {
+		for _, envName := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+			if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
+				return val, nil
+			}
+		}
+	} else {
+		for _, envName := range []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+			if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
+				return val, nil
+			}
 		}
 	}
+
+	cacheKey := host
+	if cacheKey == "" {
+		cacheKey = "github.com"
+	}
 	p.tokenMu.Lock()
-	if p.cachedToken != "" && time.Since(p.tokenAt) < 10*time.Minute {
-		tok := p.cachedToken
+	if entry, ok := p.cachedTokens[cacheKey]; ok && entry.token != "" && time.Since(entry.at) < 10*time.Minute {
+		tok := entry.token
 		p.tokenMu.Unlock()
 		return tok, nil
 	}
 	p.tokenMu.Unlock()
 
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
+	args := []string{"auth", "token"}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	out, err := cmd.Output()
 	if err != nil {
+		if host != "" {
+			return "", fmt.Errorf("resolve GitHub Enterprise token for %s via gh auth token --hostname %s (or set token_env): %w", host, host, err)
+		}
 		return "", fmt.Errorf("resolve github token via gh auth token: %w", err)
 	}
 	tok := strings.TrimSpace(string(out))
 	if tok == "" {
-		return "", fmt.Errorf("gh auth token returned empty token")
+		return "", fmt.Errorf("gh auth token returned empty token for %s", cacheKey)
 	}
 	p.tokenMu.Lock()
-	p.cachedToken = tok
-	p.tokenAt = time.Now()
+	p.cachedTokens[cacheKey] = cachedTokenEntry{token: tok, at: time.Now()}
 	p.tokenMu.Unlock()
 	return tok, nil
 }
@@ -79,6 +132,10 @@ func (p *GitHubProvider) apiBase(base string) string {
 	b := strings.TrimRight(strings.TrimSpace(base), "/")
 	if b == "" {
 		return defaultGitHubAPIBase
+	}
+	// Normalize GitHub Enterprise Server host URLs (e.g. https://github.example.com -> .../api/v3)
+	if host := githubHostname(b); host != "" && !strings.HasSuffix(b, "/api/v3") {
+		return b + "/api/v3"
 	}
 	return b
 }
@@ -164,9 +221,12 @@ type ghRESTIssue struct {
 // When the open-issues endpoint returns HTTP 304 Not Modified, NotModified=true is returned
 // with zero GitHub API rate-limit charge.
 func (p *GitHubProvider) LoadBoard(ctx context.Context, ref RepoRef, opts github.BoardOptions, ifNoneMatch string) (BoardResult, error) {
-	token, err := p.resolveToken(ctx, ref.TokenEnv)
+	token, err := p.resolveToken(ctx, ref.TokenEnv, ref.BaseURL)
 	if err != nil {
-		// Graceful fallback to legacy gh CLI client if token lookup fails
+		// Graceful fallback to legacy gh CLI client only for github.com
+		if githubHostname(ref.BaseURL) != "" {
+			return BoardResult{}, err
+		}
 		details := repo.Details{Slug: ref.Slug, RootPath: ref.LocalPath}
 		b, lerr := p.ghClient.LoadBoardWithOptions(ctx, details, opts)
 		if lerr != nil {
@@ -286,7 +346,7 @@ func (p *GitHubProvider) LoadBoard(ctx context.Context, ref RepoRef, opts github
 				Owner:    owner,
 				Name:     name,
 				Slug:     ref.Slug,
-				WebURL:   "https://github.com/" + ref.Slug,
+				WebURL:   githubWebBase(ref.BaseURL) + "/" + ref.Slug,
 			},
 			Sections:     sections,
 			ClosedIssues: doneIssues,
@@ -337,14 +397,56 @@ func convertGitHubRESTIssues(items []ghRESTIssue, closedOnly bool) []github.Issu
 }
 
 func (p *GitHubProvider) MoveIssue(ctx context.Context, ref RepoRef, issue int, lane github.Lane) error {
-	return p.ghClient.MoveIssue(ctx, ref.Slug, issue, lane)
+	if issue <= 0 {
+		return fmt.Errorf("issue number must be positive")
+	}
+	token, err := p.resolveToken(ctx, ref.TokenEnv, ref.BaseURL)
+	if err != nil {
+		if githubHostname(ref.BaseURL) == "" {
+			return p.ghClient.MoveIssue(ctx, ref.Slug, issue, lane)
+		}
+		return err
+	}
+	base := p.apiBase(ref.BaseURL)
+	issueURL := fmt.Sprintf("%s/repos/%s/issues/%d", base, ref.Slug, issue)
+	raw, _, _, err := p.doJSON(ctx, http.MethodGet, issueURL, token, "", nil)
+	if err != nil {
+		return err
+	}
+	var current ghRESTIssue
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	keptLabels := make([]string, 0, len(current.Labels)+1)
+	for _, l := range current.Labels {
+		name := strings.TrimSpace(l.Name)
+		if strings.EqualFold(name, github.InProgressLabel) || strings.EqualFold(name, github.ReviewLabel) {
+			continue
+		}
+		keptLabels = append(keptLabels, name)
+	}
+	targetState := "open"
+	switch lane {
+	case github.LaneInProgress:
+		keptLabels = append(keptLabels, github.InProgressLabel)
+	case github.LaneReview:
+		keptLabels = append(keptLabels, github.ReviewLabel)
+	case github.LaneDone:
+		targetState = "closed"
+	}
+	payload := map[string]any{
+		"state":  targetState,
+		"labels": keptLabels,
+	}
+	_, _, _, err = p.doJSON(ctx, http.MethodPatch, issueURL, token, "", payload)
+	return err
 }
 
 func (p *GitHubProvider) CreateIssue(ctx context.Context, ref RepoRef, req CreateIssueRequest) (github.Issue, error) {
 	if strings.TrimSpace(req.Title) == "" {
 		return github.Issue{}, fmt.Errorf("issue title is required")
 	}
-	token, err := p.resolveToken(ctx, ref.TokenEnv)
+	token, err := p.resolveToken(ctx, ref.TokenEnv, ref.BaseURL)
 	if err != nil {
 		return github.Issue{}, err
 	}
@@ -383,7 +485,7 @@ func (p *GitHubProvider) EditIssue(ctx context.Context, ref RepoRef, issue int, 
 	if issue <= 0 {
 		return github.Issue{}, fmt.Errorf("issue number must be positive")
 	}
-	token, err := p.resolveToken(ctx, ref.TokenEnv)
+	token, err := p.resolveToken(ctx, ref.TokenEnv, ref.BaseURL)
 	if err != nil {
 		return github.Issue{}, err
 	}
@@ -423,7 +525,7 @@ func (p *GitHubProvider) EditIssue(ctx context.Context, ref RepoRef, issue int, 
 }
 
 func (p *GitHubProvider) ListAccountRepos(ctx context.Context, acct AccountRef) ([]DiscoveredRepo, error) {
-	token, err := p.resolveToken(ctx, acct.TokenEnv)
+	token, err := p.resolveToken(ctx, acct.TokenEnv, acct.BaseURL)
 	if err != nil {
 		return nil, err
 	}

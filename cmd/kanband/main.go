@@ -25,8 +25,10 @@ func main() {
 	var (
 		configPath  = flag.String("config", registry.DefaultConfigPath(), "Path to structured server.json registry")
 		addr        = flag.String("addr", "", "Listen address override (defaults to server.json listen_addr)")
+		scanRoots   = flag.String("scan-root", "", "Comma-separated local directories to scan for git repos (persisted into server.json)")
+		reposYAML   = flag.String("repos-yaml", "", "Optional path to a repos.yaml file to import (persisted into server.json)")
 		ttlSeconds  = flag.Int("ttl", 0, "Cache TTL seconds override (defaults to server.json cache_ttl_seconds)")
-		syncOnStart = flag.Bool("sync-on-start", true, "Sync tsctl repos.yaml and local git roots on startup")
+		syncOnStart = flag.Bool("sync-on-start", true, "Sync repos.yaml and local git roots on startup")
 		initOnly    = flag.Bool("init-only", false, "Initialize/sync server.json and exit without starting HTTP server")
 		showVersion = flag.Bool("version", false, "Print version and exit")
 	)
@@ -40,6 +42,22 @@ func main() {
 	cfg, err := registry.LoadOrInit(*configPath)
 	if err != nil {
 		log.Fatalf("load config %s: %v", *configPath, err)
+	}
+	if strings.TrimSpace(*reposYAML) != "" {
+		cfg.TsctlReposYAML = strings.TrimSpace(*reposYAML)
+	}
+	if strings.TrimSpace(*scanRoots) != "" {
+		existing := map[string]bool{}
+		for _, r := range cfg.LocalScanRoots {
+			existing[r] = true
+		}
+		for _, part := range strings.Split(*scanRoots, ",") {
+			p := strings.TrimSpace(part)
+			if p != "" && !existing[p] {
+				cfg.LocalScanRoots = append(cfg.LocalScanRoots, p)
+				existing[p] = true
+			}
+		}
 	}
 	if *syncOnStart {
 		yCount, sCount := cfg.SyncFromSources()

@@ -227,9 +227,9 @@ func discoverReposFile(repoPath, configured string) string {
 	candidates := []string{
 		strings.TrimSpace(os.Getenv("TSCTL_REPOS_FILE")),
 		strings.TrimSpace(os.Getenv("REPOS_FILE")),
+		strings.TrimSpace(configured),
 		defaultTSCTLReposFile(),
 		"/etc/tsctl/repos.yaml",
-		strings.TrimSpace(configured),
 	}
 	// walk up from repoPath looking for repos.yaml in parent directories
 	// and common tsctl sibling locations under each ancestor

@@ -1,5 +1,7 @@
 APP := kanban
+DAEMON := kanband
 PKG := ./cmd/kanban
+DAEMON_PKG := ./cmd/kanband
 BUILD_DIR := bin
 DEB_DIR := dist/deb
 DEB_BASE_VERSION ?= 0.1.0
@@ -29,6 +31,7 @@ test:
 build:
 	mkdir -p $(BUILD_DIR)
 	go build -trimpath -ldflags "$(GO_LDFLAGS)" -o $(BUILD_DIR)/$(APP) $(PKG)
+	go build -trimpath -ldflags "$(GO_LDFLAGS)" -o $(BUILD_DIR)/$(DAEMON) $(DAEMON_PKG)
 
 deb: build
 	rm -rf $(DEB_DIR)

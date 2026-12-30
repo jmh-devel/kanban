@@ -37,5 +37,7 @@ jobs:
           go install github.com/zricethezav/gitleaks/v8@v8.24.2
           gitleaks detect --source . --redact --no-git
 
-      - name: Build binary
-        run: go build -trimpath -ldflags "-s -w" ./cmd/kanban
+      - name: Build binaries
+        run: |
+          go build -trimpath -ldflags "-s -w" ./cmd/kanban
+          go build -trimpath -ldflags "-s -w" ./cmd/kanband

@@ -1,0 +1,14 @@
+[Unit]
+Description=kanband Multi-Org Kanban Hub Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/kanband --sync-on-start
+Restart=on-failure
+RestartSec=3s
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

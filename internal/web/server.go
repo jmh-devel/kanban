@@ -20,7 +20,7 @@ import (
 	"github.com/jmh-devel/kanban/internal/state"
 )
 
-//go:embed templates/index.html
+//go:embed templates/*.html
 var templateFS embed.FS
 
 type Loader func(context.Context) (github.Board, error)

@@ -69,6 +69,10 @@ func (h *HubServer) Handler() http.Handler {
 	mux.HandleFunc("/api/dispatch/options", h.handleHubDispatchOptions)
 	mux.HandleFunc("/api/dispatch", h.handleHubDispatch)
 	mux.HandleFunc("/api/tsctl/status", h.handleTsctlStatus)
+	mux.HandleFunc("/api/tsctl/orchestrator", h.handleTsctlOrchestrator)
+	mux.HandleFunc("/api/tsctl/orchestrator/toggle", h.handleTsctlOrchestratorToggle)
+	mux.HandleFunc("/api/tsctl/orchestrator/tick", h.handleTsctlOrchestratorTick)
+	mux.HandleFunc("/api/tsctl/queue/enqueue", h.handleTsctlQueueEnqueue)
 	return requestLogger(mux)
 }
 
@@ -707,6 +711,159 @@ func (h *HubServer) handleTsctlStatus(w http.ResponseWriter, r *http.Request) {
 		"http_status": resp.StatusCode,
 		"health":      parsed,
 	})
+}
+
+func (h *HubServer) tsctlBaseURL() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return strings.TrimRight(strings.TrimSpace(h.cfg.TsctlServerURL), "/")
+}
+
+func (h *HubServer) proxyTsctlJSON(ctx context.Context, method, path string, body []byte) (int, map[string]any, error) {
+	baseURL := h.tsctlBaseURL()
+	if baseURL == "" {
+		return http.StatusServiceUnavailable, nil, fmt.Errorf("tsctl_server_url not configured")
+	}
+	var reader io.Reader
+	if body != nil {
+		reader = strings.NewReader(string(body))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := h.httpClient.Do(req)
+	if err != nil {
+		return http.StatusBadGateway, nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		parsed = map[string]any{"raw": strings.TrimSpace(string(raw))}
+	}
+	return resp.StatusCode, parsed, nil
+}
+
+func (h *HubServer) handleTsctlOrchestrator(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	code, orch, err := h.proxyTsctlJSON(r.Context(), http.MethodGet, "/api/v1/orchestrator/status", nil)
+	if err != nil {
+		writeJSONError(w, code, err.Error())
+		return
+	}
+	_, hosts, _ := h.proxyTsctlJSON(r.Context(), http.MethodGet, "/api/v1/remote-hosts", nil)
+	_, queueData, _ := h.proxyTsctlJSON(r.Context(), http.MethodGet, "/api/v1/queue", nil)
+	writeJSON(w, map[string]any{
+		"orchestrator": orch,
+		"remote_hosts": hosts,
+		"queue":        queueData,
+	})
+}
+
+func (h *HubServer) handleTsctlOrchestratorToggle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16384))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	code, parsed, err := h.proxyTsctlJSON(r.Context(), http.MethodPost, "/api/v1/orchestrator/toggle", raw)
+	if err != nil {
+		writeJSONError(w, code, err.Error())
+		return
+	}
+	if code >= 400 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(parsed)
+		return
+	}
+	writeJSON(w, parsed)
+}
+
+func (h *HubServer) handleTsctlOrchestratorTick(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	code, parsed, err := h.proxyTsctlJSON(r.Context(), http.MethodPost, "/api/v1/orchestrator/tick", []byte("{}"))
+	if err != nil {
+		writeJSONError(w, code, err.Error())
+		return
+	}
+	if code >= 400 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(parsed)
+		return
+	}
+	writeJSON(w, parsed)
+}
+
+func (h *HubServer) handleTsctlQueueEnqueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Repo   string `json:"repo"`
+		Issue  int    `json:"issue"`
+		Title  string `json:"title"`
+		Runner string `json:"runner"`
+		Mode   string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	repoEntry, ok := h.lookupRepo(req.Repo)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("repo %q not found", req.Repo))
+		return
+	}
+	repoKey := strings.TrimSpace(repoEntry.RepoKey)
+	if repoKey == "" {
+		repoKey = repoEntry.Name
+	}
+	runner := strings.TrimSpace(req.Runner)
+	if runner == "" {
+		runner = "antigravity"
+	}
+	mode := strings.TrimSpace(req.Mode)
+	if mode == "" {
+		mode = "implement"
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"repo":         repoKey,
+		"repo_key":     repoKey,
+		"issue":        req.Issue,
+		"issue_number": req.Issue,
+		"issue_title":  req.Title,
+		"runner":       runner,
+		"mode":         mode,
+	})
+	code, parsed, err := h.proxyTsctlJSON(r.Context(), http.MethodPost, "/api/v1/queue", payload)
+	if err != nil {
+		writeJSONError(w, code, err.Error())
+		return
+	}
+	if code >= 400 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(parsed)
+		return
+	}
+	writeJSON(w, parsed)
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

@@ -278,6 +278,7 @@
       </div>
       <div class="topbar-right">
         <span id="cachePill" class="cache-pill" style="display:none"></span>
+        <button id="btnOrchestrator" style="display:none" title="Autonomous quota-paced tsctl orchestrator &amp; remote host slots">Orchestrator</button>
         <button id="btnRefresh" title="Conditional refresh using ETag (r)" disabled>Refresh</button>
         <button id="btnNewIssue" class="primary" title="Create new issue (n)" disabled>+ New Issue</button>
       </div>
@@ -368,8 +369,9 @@
           <div class="field"><label>Mode</label><select id="dpMode"></select></div>
         </div>
         <pre id="dpPreview" class="cmd-preview">Loading dispatch preview…</pre>
-        <div style="display:flex;justify-content:flex-end">
-          <button id="btnRunDispatch" class="primary">Dispatch Agent</button>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button id="btnEnqueueTsctl" title="Add this issue to tsctl-server's quota-paced dispatch queue">Enqueue to tsctl Queue</button>
+          <button id="btnRunDispatch" class="primary">Dispatch Now</button>
         </div>
       </div>
     </div>
@@ -443,6 +445,41 @@
   </div>
 </div>
 
+<!-- Autonomous tsctl Orchestrator Modal -->
+<div id="modalOrchestrator" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>tsctl Autonomous Quota-Paced Orchestrator</h3>
+      <button class="ghost" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-row">
+        <div class="field">
+          <label>Autonomous Trickling</label>
+          <select id="orEnabled">
+            <option value="false">Paused (Manual enqueue only)</option>
+            <option value="true">Enabled (Quota-paced trickle)</option>
+          </select>
+        </div>
+        <div class="field"><label>Trigger Label</label><input id="orLabel" type="text" value="tsctl:auto"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Max In-Flight Jobs</label><input id="orMaxInFlight" type="number" min="1" max="8" value="1"></div>
+        <div class="field"><label>Interval (seconds)</label><input id="orInterval" type="number" min="30" value="900"></div>
+      </div>
+      <div class="field">
+        <label>Live Remote-Host Slots &amp; Recent Decisions</label>
+        <pre id="orStatusBox" class="cmd-preview">Loading orchestrator status…</pre>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnOrTick">Run 1 Trickle Tick Now</button>
+      <button onclick="closeModals()">Close</button>
+      <button id="btnOrSave" class="primary">Save Orchestrator Settings</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script>
@@ -506,9 +543,11 @@ async function loadTsctlStatus() {
       const ver = st.health && st.health.version ? st.health.version : 'online';
       pill.textContent = 'tsctl · ' + ver;
       pill.className = 'tsctl-pill ok';
+      refreshOrchestratorButton();
     } else {
       pill.textContent = 'tsctl · offline';
       pill.className = 'tsctl-pill err';
+      document.getElementById('btnOrchestrator').style.display = 'none';
     }
   } catch {
     pill.style.display = 'none';
@@ -879,6 +918,105 @@ document.getElementById('btnSaveIssue').addEventListener('click', async () => {
     await selectRepo(state.currentSlug, true);
   } catch (err) {
     toast('Save failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnEnqueueTsctl').addEventListener('click', async () => {
+  const iss = state.editingIssue;
+  if (!iss) return;
+  try {
+    toast(`Enqueueing #${iss.number} to tsctl queue…`);
+    await api('/api/tsctl/queue/enqueue', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo: state.currentSlug,
+        issue: iss.number,
+        title: iss.title || '',
+        runner: document.getElementById('dpRunner').value || 'antigravity',
+        mode: document.getElementById('dpMode').value || 'implement'
+      })
+    });
+    closeModals();
+    toast(`Enqueued #${iss.number} in tsctl quota-paced queue`);
+    refreshOrchestratorButton();
+  } catch (err) {
+    toast('Enqueue failed: ' + err.message, true);
+  }
+});
+
+async function refreshOrchestratorButton() {
+  const btn = document.getElementById('btnOrchestrator');
+  try {
+    const data = await api('/api/tsctl/orchestrator');
+    const orch = data.orchestrator || {};
+    const enabled = Boolean(orch.config && orch.config.enabled);
+    const slots = orch.available_slots ?? 0;
+    const inflight = orch.active_in_flight ?? 0;
+    btn.style.display = 'inline-block';
+    btn.textContent = `Orchestrator: ${enabled ? 'ON' : 'Paused'} · ${inflight} active / ${slots} slots`;
+  } catch {
+    btn.style.display = 'none';
+  }
+}
+
+async function openOrchestratorModal() {
+  document.getElementById('modalOrchestrator').classList.add('open');
+  const box = document.getElementById('orStatusBox');
+  box.textContent = 'Loading…';
+  try {
+    const data = await api('/api/tsctl/orchestrator');
+    const orch = data.orchestrator || {};
+    const cfg = orch.config || {};
+    document.getElementById('orEnabled').value = cfg.enabled ? 'true' : 'false';
+    document.getElementById('orLabel').value = cfg.label || 'tsctl:auto';
+    document.getElementById('orMaxInFlight').value = String(cfg.max_in_flight || 1);
+    document.getElementById('orInterval').value = String(cfg.interval_seconds || 900);
+    const hosts = ((data.remote_hosts || {}).hosts || []).map(h =>
+      `• ${h.name} (${h.host_class}): ${h.active_slots || 0}/${h.max_slots} slots · [${(h.runners || []).join(', ')}]`
+    );
+    const lines = [
+      `Active in-flight: ${orch.active_in_flight ?? 0}  |  Available slots: ${orch.available_slots ?? 0}  |  Queue paused: ${Boolean(orch.queue_paused)}`,
+      `Last decision: ${orch.last_decision || 'none'}${orch.last_detail ? ' — ' + orch.last_detail : ''}`,
+      '',
+      'Remote Hosts:',
+      ...(hosts.length ? hosts : ['(none configured)'])
+    ];
+    box.textContent = lines.join('\n');
+  } catch (err) {
+    box.textContent = 'Failed to load orchestrator: ' + err.message;
+  }
+}
+
+document.getElementById('btnOrchestrator').addEventListener('click', openOrchestratorModal);
+
+document.getElementById('btnOrSave').addEventListener('click', async () => {
+  try {
+    await api('/api/tsctl/orchestrator/toggle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: document.getElementById('orEnabled').value === 'true',
+        label: document.getElementById('orLabel').value.trim() || 'tsctl:auto',
+        max_in_flight: parseInt(document.getElementById('orMaxInFlight').value, 10) || 1,
+        interval_seconds: parseInt(document.getElementById('orInterval').value, 10) || 900
+      })
+    });
+    toast('Saved autonomous orchestrator settings');
+    await openOrchestratorModal();
+    await refreshOrchestratorButton();
+  } catch (err) {
+    toast('Save failed: ' + err.message, true);
+  }
+});
+
+document.getElementById('btnOrTick').addEventListener('click', async () => {
+  try {
+    toast('Running 1 bounded trickle tick…');
+    const ev = await api('/api/tsctl/orchestrator/tick', { method: 'POST' });
+    toast(`Tick: ${ev.decision}${ev.detail ? ' — ' + ev.detail : ''}`);
+    await openOrchestratorModal();
+    await refreshOrchestratorButton();
+  } catch (err) {
+    toast('Tick failed: ' + err.message, true);
   }
 });
 

@@ -158,4 +158,36 @@ func TestHubServerCatalogCacheAndMutations(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "tacitsoft/discovered-app") {
 		t.Fatalf("catalog missing discovered gitea repo: %s", rec.Body.String())
 	}
+
+	// 7. Verify tsctl orchestrator proxy endpoints
+	fakeTsctl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/orchestrator/status":
+			_, _ = w.Write([]byte(`{"config":{"enabled":true,"max_in_flight":1},"available_slots":6}`))
+		case "/api/v1/remote-hosts":
+			_, _ = w.Write([]byte(`{"hosts":[{"name":"jmh","max_slots":2,"active_slots":0}]}`))
+		case "/api/v1/queue":
+			_, _ = w.Write([]byte(`{"jobs":[],"enqueued":true}`))
+		case "/api/v1/orchestrator/toggle":
+			_, _ = w.Write([]byte(`{"config":{"enabled":true}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeTsctl.Close()
+	hub.cfg.TsctlServerURL = fakeTsctl.URL
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tsctl/orchestrator", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"available_slots": 6`) {
+		t.Fatalf("orchestrator proxy failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	enqBody := bytes.NewBufferString(`{"repo":"tacitness/dagobah-infra","issue":1,"title":"First task","runner":"antigravity"}`)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tsctl/queue/enqueue", enqBody))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enqueued": true`) {
+		t.Fatalf("queue enqueue proxy failed: %d %s", rec.Code, rec.Body.String())
+	}
 }

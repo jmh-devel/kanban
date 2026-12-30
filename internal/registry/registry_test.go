@@ -54,3 +54,39 @@ func TestServerConfigSaveLoadAndYAMLImport(t *testing.T) {
 		t.Fatalf("expected gitea-tacitsoft account in loaded config")
 	}
 }
+
+func TestDefaultConfigIsPortableAndSupportsGHESAndGroups(t *testing.T) {
+	t.Setenv("KANBAND_SCAN_ROOTS", "")
+	t.Setenv("KANBAND_REPOS_YAML", "")
+	t.Setenv("KANBAND_TSCTL_URL", "")
+
+	cfg := DefaultServerConfig()
+	if len(cfg.Accounts) != 0 || len(cfg.Repos) != 0 {
+		t.Fatalf("expected clean default config with zero hardcoded orgs, got %d accounts / %d repos", len(cfg.Accounts), len(cfg.Repos))
+	}
+
+	host, slug, ok := parseGitRemote("git@github.corp.example.com:platform-org/service-a.git")
+	if !ok || host != "github.corp.example.com" || slug != "platform-org/service-a" {
+		t.Fatalf("parseGitRemote GHES SSH failed: ok=%v host=%q slug=%q", ok, host, slug)
+	}
+	prov, base := defaultAPIForHost(host)
+	if prov != provider.KindGitHub || base != "https://github.corp.example.com/api/v3" {
+		t.Fatalf("unexpected GHES defaults: %q %q", prov, base)
+	}
+
+	if err := cfg.UpsertRepo(RepoEntry{
+		Slug:      "platform-org/service-a",
+		AccountID: "corp-platform",
+		Group:     "Core Services",
+		Provider:  provider.KindGitHub,
+		BaseURL:   "https://github.corp.example.com/api/v3",
+		TokenEnv:  "CORP_GH_TOKEN",
+		Enabled:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := cfg.RepoBySlug("platform-org/service-a")
+	if !ok || got.Group != "Core Services" {
+		t.Fatalf("expected repo group preserved, got %+v", got)
+	}
+}

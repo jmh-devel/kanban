@@ -114,6 +114,10 @@
     background: rgba(255,255,255,0.06); color: var(--text-muted); flex-shrink: 0;
   }
   .repo-item.active .repo-count { background: rgba(96,165,250,0.3); color: #e0f2fe; }
+  .group-header {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-dim); padding: 7px 9px 2px;
+  }
 
   .main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
   .topbar {
@@ -251,14 +255,14 @@
     <div class="sb-header">
       <div class="brand-row">
         <div class="brand"><span class="dot"></span> kanband</div>
-        <a id="tsctlPill" class="tsctl-pill" href="http://127.0.0.1:58932/" target="_blank" rel="noopener">tsctl · checking…</a>
+        <a id="tsctlPill" class="tsctl-pill" href="#" target="_blank" rel="noopener" style="display:none">tsctl</a>
       </div>
       <div class="sb-actions">
-        <button id="btnAddAcct" title="Add GitHub or Gitea org/account">+ Org / Acct</button>
+        <button id="btnAddAcct" title="Add GitHub, GitHub Enterprise, or Gitea org/account">+ Org / Acct</button>
         <button id="btnAddRepo" title="Register repository manually">+ Repo</button>
-        <button id="btnSync" title="Re-import tsctl repos.yaml & scan local .git folders">Sync</button>
+        <button id="btnSync" title="Re-import repos.yaml & scan local .git folders">Sync</button>
       </div>
-      <input id="repoFilter" class="sb-search" type="search" placeholder="Filter orgs & repos…">
+      <input id="repoFilter" class="sb-search" type="search" placeholder="Filter orgs, groups & repos…">
     </div>
     <div id="orgTree" class="org-tree"></div>
   </aside>
@@ -395,11 +399,12 @@
         <div class="field">
           <label>Forge Provider</label>
           <select id="acProvider">
-            <option value="github">GitHub</option>
+            <option value="github">GitHub.com</option>
+            <option value="ghes">GitHub Enterprise (GHES)</option>
             <option value="gitea">Gitea (Self-Hosted)</option>
           </select>
         </div>
-        <div class="field"><label>Token Env Var (optional, no secrets stored)</label><input id="acTokenEnv" type="text" placeholder="GH_TOKEN or GITEA_TOKEN"></div>
+        <div class="field"><label>Token Env Var (optional, no secrets stored)</label><input id="acTokenEnv" type="text" placeholder="GH_TOKEN or GH_ENTERPRISE_TOKEN"></div>
       </div>
       <div class="field"><label>API Base URL</label><input id="acBaseURL" type="text" value="https://api.github.com" placeholder="https://api.github.com or https://gitea.tacitsoft.dev"></div>
       <label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">
@@ -424,9 +429,12 @@
       <div class="field"><label>Repository Slug (owner/name)</label><input id="arSlug" type="text" placeholder="tacitness/dagobah-infra"></div>
       <div class="field-row">
         <div class="field"><label>Parent Account</label><select id="arAccount"></select></div>
-        <div class="field"><label>tsctl Repo Key (optional)</label><input id="arKey" type="text" placeholder="dagobah-infra"></div>
+        <div class="field"><label>Group / Team (optional)</label><input id="arGroup" type="text" placeholder="e.g. Platform, CI/CD, My Team"></div>
       </div>
-      <div class="field"><label>Local Clone Path (optional)</label><input id="arLocalPath" type="text" placeholder="/data/src/tacitsoft/infrastructure/dagobah-infra"></div>
+      <div class="field-row">
+        <div class="field"><label>Local Clone Path (optional)</label><input id="arLocalPath" type="text" placeholder="~/src/org/repo"></div>
+        <div class="field"><label>Repo Key (optional, for dispatch)</label><input id="arKey" type="text" placeholder="repo-key"></div>
+      </div>
     </div>
     <div class="modal-foot">
       <button onclick="closeModals()">Cancel</button>
@@ -488,7 +496,12 @@ async function loadTsctlStatus() {
   const pill = document.getElementById('tsctlPill');
   try {
     const st = await api('/api/tsctl/status');
-    if (st.url) pill.href = st.url + '/';
+    if (!st.url) {
+      pill.style.display = 'none';
+      return;
+    }
+    pill.style.display = 'inline-flex';
+    pill.href = st.url + '/';
     if (st.reachable) {
       const ver = st.health && st.health.version ? st.health.version : 'online';
       pill.textContent = 'tsctl · ' + ver;
@@ -498,8 +511,7 @@ async function loadTsctlStatus() {
       pill.className = 'tsctl-pill err';
     }
   } catch {
-    pill.textContent = 'tsctl · offline';
-    pill.className = 'tsctl-pill err';
+    pill.style.display = 'none';
   }
 }
 
@@ -514,10 +526,14 @@ async function loadCatalog(selectInitial = false) {
     const valid = slug => data.repos.some(r => r.slug.toLowerCase() === slug.toLowerCase());
     if (hashSlug && valid(hashSlug)) {
       selectRepo(data.repos.find(r => r.slug.toLowerCase() === hashSlug.toLowerCase()).slug);
-    } else if (valid('tacitness/dagobah-infra')) {
-      selectRepo('tacitness/dagobah-infra');
     } else if (data.repos.length > 0) {
       selectRepo(data.repos[0].slug);
+    } else if ((data.accounts || []).length === 0) {
+      document.getElementById('boardContainer').innerHTML = `<div class="empty-state">
+        <div style="font-size:19px;font-weight:700;color:var(--text)">Welcome to kanband</div>
+        <div style="max-width:460px">Add a GitHub.com, GitHub Enterprise (GHES), or Gitea organization or personal account to auto-discover repositories, or start with <code>kanband --scan-root ~/src</code>.</div>
+        <button class="primary" onclick="document.getElementById('btnAddAcct').click()">+ Add Organization / Account</button>
+      </div>`;
     }
   }
 }
@@ -535,11 +551,12 @@ function renderOrgTree() {
   for (const acct of state.catalog.accounts || []) {
     const key = acct.id.toLowerCase();
     let repos = (reposByAcct[key] || []).filter(r =>
-      !q || r.slug.toLowerCase().includes(q) || (r.purpose || '').toLowerCase().includes(q)
+      !q || r.slug.toLowerCase().includes(q) || (r.group || '').toLowerCase().includes(q) || (r.purpose || '').toLowerCase().includes(q)
     );
     if (q && repos.length === 0 && !acct.name.toLowerCase().includes(q)) continue;
     const collapsed = !q && state.collapsedOrgs.has(key);
     const provCls = acct.provider === 'gitea' ? 'gitea' : 'gh';
+    const provLabel = acct.provider === 'github' && acct.base_url && !acct.base_url.includes('api.github.com') ? 'ghes' : acct.provider;
 
     html += `<div class="org-group">
       <div class="org-header" onclick="toggleOrg('${esc(key)}')">
@@ -548,18 +565,37 @@ function renderOrgTree() {
           <span>${esc(acct.name)}</span>
         </div>
         <div style="display:flex;align-items:center;gap:5px">
-          <span class="badge ${provCls}">${esc(acct.provider)}</span>
+          <span class="badge ${provCls}">${esc(provLabel)}</span>
           <span class="badge">${repos.length}</span>
         </div>
       </div>`;
     if (!collapsed) {
+      const hasGroups = repos.some(r => (r.group || '').trim() !== '');
       html += `<div class="repo-list">`;
-      for (const r of repos) {
-        const active = r.slug.toLowerCase() === state.currentSlug.toLowerCase() ? ' active' : '';
-        const countBadge = r.has_cache ? `<span class="repo-count" title="Cached open issues">${r.open_count}</span>` : '';
-        html += `<div class="repo-item${active}" onclick="selectRepo('${esc(r.slug)}')" title="${esc(r.purpose || r.local_path || r.slug)}">
-          <span class="repo-name">${esc(r.name)}</span>${countBadge}
-        </div>`;
+      if (hasGroups) {
+        const grouped = {};
+        for (const r of repos) {
+          const g = (r.group || '').trim() || 'Ungrouped';
+          (grouped[g] ||= []).push(r);
+        }
+        for (const gName of Object.keys(grouped).sort((a, b) => a === 'Ungrouped' ? 1 : b === 'Ungrouped' ? -1 : a.localeCompare(b))) {
+          html += `<div class="group-header">${esc(gName)}</div>`;
+          for (const r of grouped[gName]) {
+            const active = r.slug.toLowerCase() === state.currentSlug.toLowerCase() ? ' active' : '';
+            const countBadge = r.has_cache ? `<span class="repo-count" title="Cached open issues">${r.open_count}</span>` : '';
+            html += `<div class="repo-item${active}" onclick="selectRepo('${esc(r.slug)}')" title="${esc(r.purpose || r.local_path || r.slug)}">
+              <span class="repo-name">${esc(r.name)}</span>${countBadge}
+            </div>`;
+          }
+        }
+      } else {
+        for (const r of repos) {
+          const active = r.slug.toLowerCase() === state.currentSlug.toLowerCase() ? ' active' : '';
+          const countBadge = r.has_cache ? `<span class="repo-count" title="Cached open issues">${r.open_count}</span>` : '';
+          html += `<div class="repo-item${active}" onclick="selectRepo('${esc(r.slug)}')" title="${esc(r.purpose || r.local_path || r.slug)}">
+            <span class="repo-name">${esc(r.name)}</span>${countBadge}
+          </div>`;
+        }
       }
       html += `</div>`;
     }
@@ -914,24 +950,29 @@ document.getElementById('acProvider').addEventListener('change', e => {
   const base = document.getElementById('acBaseURL');
   const tok = document.getElementById('acTokenEnv');
   if (e.target.value === 'gitea') {
-    base.value = 'https://gitea.tacitsoft.dev';
-    if (!tok.value) tok.value = 'GITEA_TOKEN';
+    base.value = 'https://gitea.example.com';
+    tok.value = 'GITEA_TOKEN';
+  } else if (e.target.value === 'ghes') {
+    base.value = 'https://github.yourcorp.com/api/v3';
+    tok.value = 'GH_ENTERPRISE_TOKEN';
   } else {
     base.value = 'https://api.github.com';
-    if (tok.value === 'GITEA_TOKEN') tok.value = '';
+    if (tok.value === 'GITEA_TOKEN' || tok.value === 'GH_ENTERPRISE_TOKEN') tok.value = '';
   }
 });
 
 document.getElementById('btnSubmitAccount').addEventListener('click', async () => {
   const name = document.getElementById('acName').value.trim();
   if (!name) { toast('Account/org name is required', true); return; }
+  const rawProv = document.getElementById('acProvider').value;
+  const provider = rawProv === 'ghes' ? 'github' : rawProv;
   try {
     const res = await api('/api/accounts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
         kind: document.getElementById('acKind').value,
-        provider: document.getElementById('acProvider').value,
+        provider,
         base_url: document.getElementById('acBaseURL').value.trim(),
         token_env: document.getElementById('acTokenEnv').value.trim(),
         discover_repos: document.getElementById('acDiscover').checked
@@ -947,6 +988,7 @@ document.getElementById('btnSubmitAccount').addEventListener('click', async () =
 
 document.getElementById('btnAddRepo').addEventListener('click', () => {
   document.getElementById('arSlug').value = '';
+  document.getElementById('arGroup').value = '';
   document.getElementById('arKey').value = '';
   document.getElementById('arLocalPath').value = '';
   document.getElementById('modalRepo').classList.add('open');
@@ -962,6 +1004,7 @@ document.getElementById('btnSubmitRepo').addEventListener('click', async () => {
       body: JSON.stringify({
         slug,
         account_id: document.getElementById('arAccount').value,
+        group: document.getElementById('arGroup').value.trim(),
         repo_key: document.getElementById('arKey').value.trim(),
         local_path: document.getElementById('arLocalPath').value.trim()
       })

@@ -80,7 +80,97 @@ kanban init --apply
 kanban open
 ```
 
-## Local server
+## Multi-Org Hub (`kanband`) — Portable Setup (Any GitHub Org, GitHub Enterprise, or Gitea)
+
+`kanband` is a standalone, zero-dependency Go daemon (`cmd/kanband`) that serves an embedded dark-mode multi-organization Kanban web hub (`http://127.0.0.1:3584/`) with an ETag-backed disk cache (`HTTP 304` = zero API quota on unchanged boards).
+
+It has **no hardcoded organizations or paths**, so you can fork/clone `jmh-devel/kanban` on any personal or corporate laptop (GitHub.com, **GitHub Enterprise Server / GHES**, or self-hosted **Gitea**) and organize repositories by **Organization/Account → Custom Repo Grouping → Kanban Board**.
+
+### Quick Start (60 Seconds)
+
+```bash
+# 1. Build both binaries (requires Go 1.22+ and git)
+git clone https://github.com/jmh-devel/kanban.git
+cd kanban
+make build
+install -Dm755 bin/kanban  ~/.local/bin/kanban
+install -Dm755 bin/kanband ~/.local/bin/kanband
+
+# 2. Authenticate with gh CLI (GitHub.com OR corporate GitHub Enterprise Server)
+gh auth login                                   # for github.com
+# OR for GitHub Enterprise Server (GHES):
+gh auth login --hostname github.yourcorp.com
+
+# 3. Start kanband — optionally auto-discovering all git clones under ~/src
+kanband --scan-root ~/src
+# Open http://127.0.0.1:3584/
+```
+
+### Using with Corporate Orgs, GitHub Enterprise (GHES), & Custom Repo Groupings
+
+`kanband` persists its catalog at `~/.config/kanban/server.json` (override with `--config` or `KANBAND_CONFIG`). Tokens are **never** written to `server.json`; each account resolves auth automatically via `gh auth token [--hostname <host>]` or an env var name (`token_env`).
+
+You can add organizations, GitHub Enterprise hosts, Gitea instances, and custom repo groupings from the web UI (`+ Org / Acct` and `+ Repo`), or edit `~/.config/kanban/server.json` directly:
+
+```json
+{
+  "schema_version": 1,
+  "listen_addr": "127.0.0.1:3584",
+  "cache_dir": "/home/you/.cache/kanban",
+  "cache_ttl_seconds": 300,
+  "local_scan_roots": ["/home/you/src/work"],
+  "accounts": [
+    {
+      "id": "my-corp-org",
+      "name": "my-corp-org",
+      "kind": "org",
+      "provider": "github",
+      "base_url": "https://github.yourcorp.com/api/v3",
+      "token_env": "GH_ENTERPRISE_TOKEN"
+    },
+    {
+      "id": "personal-gh",
+      "name": "your-username",
+      "kind": "user",
+      "provider": "github",
+      "base_url": "https://api.github.com"
+    }
+  ],
+  "repos": [
+    {
+      "slug": "my-corp-org/platform-api",
+      "account_id": "my-corp-org",
+      "name": "platform-api",
+      "group": "Core Platform",
+      "provider": "github",
+      "base_url": "https://github.yourcorp.com/api/v3",
+      "local_path": "/home/you/src/work/platform-api",
+      "enabled": true
+    },
+    {
+      "slug": "my-corp-org/ci-pipelines",
+      "account_id": "my-corp-org",
+      "name": "ci-pipelines",
+      "group": "DevOps & CI",
+      "provider": "github",
+      "base_url": "https://github.yourcorp.com/api/v3",
+      "enabled": true
+    }
+  ]
+}
+```
+
+- **Custom Repo Groupings:** Set `"group": "Core Platform"` (or pick a group in the `+ Repo` modal) to automatically sub-group repos inside any large organization in the sidebar and filter by group name.
+- **Multi-Host Side-by-Side:** `kanband` caches tokens per `(token_env, hostname)`, so you can browse corporate GHES orgs, GitHub.com orgs, and self-hosted Gitea orgs in the same sidebar simultaneously.
+- **Background Service (Linux `systemd --user`):**
+  ```bash
+  install -Dm644 packaging/systemd/kanband.service ~/.config/systemd/user/kanband.service
+  systemctl --user daemon-reload
+  systemctl --user enable --now kanband.service
+  ```
+- **Environment Overrides:** `KANBAND_CONFIG`, `KANBAND_LISTEN_ADDR`, `KANBAND_SCAN_ROOTS` (comma-separated), `KANBAND_REPOS_YAML`, `KANBAND_TSCTL_URL` (optional — the `tsctl` status pill stays hidden when unset).
+
+## Local server (single-repo CLI)
 
 ```bash
 kanban serve --addr 127.0.0.1:3584

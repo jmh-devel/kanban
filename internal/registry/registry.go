@@ -19,7 +19,6 @@ const (
 	SchemaVersion      = 1
 	DefaultListenAddr  = "127.0.0.1:3584"
 	DefaultCacheTTLSec = 300
-	DefaultTsctlURL    = "http://127.0.0.1:58932"
 )
 
 type Account struct {
@@ -35,6 +34,7 @@ type RepoEntry struct {
 	Slug          string `json:"slug"`
 	AccountID     string `json:"account_id"`
 	Name          string `json:"name"`
+	Group         string `json:"group,omitempty"`
 	Provider      string `json:"provider"`
 	BaseURL       string `json:"base_url,omitempty"`
 	TokenEnv      string `json:"token_env,omitempty"`
@@ -61,7 +61,7 @@ type ServerConfig struct {
 	ListenAddr      string      `json:"listen_addr"`
 	CacheDir        string      `json:"cache_dir"`
 	CacheTTLSeconds int         `json:"cache_ttl_seconds"`
-	TsctlServerURL  string      `json:"tsctl_server_url"`
+	TsctlServerURL  string      `json:"tsctl_server_url,omitempty"`
 	TsctlReposYAML  string      `json:"tsctl_repos_yaml,omitempty"`
 	LocalScanRoots  []string    `json:"local_scan_roots,omitempty"`
 	Accounts        []Account   `json:"accounts"`
@@ -82,28 +82,29 @@ func DefaultCacheDir() string {
 }
 
 func DefaultServerConfig() ServerConfig {
-	reposYAML := "/data/src/tacitsoft/infrastructure/tsctl/repos.yaml"
-	if _, err := os.Stat(reposYAML); err != nil {
-		reposYAML = ""
+	listenAddr := strings.TrimSpace(os.Getenv("KANBAND_LISTEN_ADDR"))
+	if listenAddr == "" {
+		listenAddr = DefaultListenAddr
 	}
+	reposYAML := strings.TrimSpace(os.Getenv("KANBAND_REPOS_YAML"))
 	var scanRoots []string
-	if fi, err := os.Stat("/data/src/tacitsoft"); err == nil && fi.IsDir() {
-		scanRoots = []string{"/data/src/tacitsoft"}
+	if envRoots := strings.TrimSpace(os.Getenv("KANBAND_SCAN_ROOTS")); envRoots != "" {
+		for _, part := range strings.Split(envRoots, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				scanRoots = append(scanRoots, p)
+			}
+		}
 	}
 	return ServerConfig{
 		SchemaVersion:   SchemaVersion,
-		ListenAddr:      DefaultListenAddr,
+		ListenAddr:      listenAddr,
 		CacheDir:        DefaultCacheDir(),
 		CacheTTLSeconds: DefaultCacheTTLSec,
-		TsctlServerURL:  DefaultTsctlURL,
+		TsctlServerURL:  strings.TrimSpace(os.Getenv("KANBAND_TSCTL_URL")),
 		TsctlReposYAML:  reposYAML,
 		LocalScanRoots:  scanRoots,
-		Accounts: []Account{
-			{ID: "tacitness", Name: "tacitness", Kind: "user", Provider: provider.KindGitHub, BaseURL: "https://api.github.com"},
-			{ID: "jmh-devel", Name: "jmh-devel", Kind: "org", Provider: provider.KindGitHub, BaseURL: "https://api.github.com"},
-			{ID: "proper-legal", Name: "proper-legal", Kind: "org", Provider: provider.KindGitHub, BaseURL: "https://api.github.com"},
-		},
-		Repos: []RepoEntry{},
+		Accounts:        []Account{},
+		Repos:           []RepoEntry{},
 	}
 }
 
@@ -136,9 +137,6 @@ func LoadOrInit(path string) (ServerConfig, error) {
 	}
 	if cfg.CacheTTLSeconds <= 0 {
 		cfg.CacheTTLSeconds = DefaultCacheTTLSec
-	}
-	if strings.TrimSpace(cfg.TsctlServerURL) == "" {
-		cfg.TsctlServerURL = DefaultTsctlURL
 	}
 	cfg.Normalize()
 	return cfg, nil
@@ -277,6 +275,9 @@ func (c *ServerConfig) UpsertRepo(entry RepoEntry) error {
 	for i := range c.Repos {
 		if strings.EqualFold(c.Repos[i].Slug, entry.Slug) && strings.EqualFold(c.Repos[i].Provider, entry.Provider) {
 			// Preserve existing non-empty fields if incoming is empty
+			if entry.Group == "" {
+				entry.Group = c.Repos[i].Group
+			}
 			if entry.LocalPath == "" {
 				entry.LocalPath = c.Repos[i].LocalPath
 			}
@@ -302,7 +303,53 @@ func (c *ServerConfig) UpsertRepo(entry RepoEntry) error {
 	return nil
 }
 
-var githubSlugRe = regexp.MustCompile(`github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$`)
+var (
+	sshRemoteRe   = regexp.MustCompile(`^(?:ssh://)?[^@]+@([^:/]+)(?::\d+)?[:/]([^/]+/[^/]+?)(?:\.git)?/?$`)
+	httpsRemoteRe = regexp.MustCompile(`^https?://(?:[^@/]+@)?([^/]+)/([^/]+/[^/]+?)(?:\.git)?/?$`)
+)
+
+// parseGitRemote extracts (host, owner/repo) from SSH or HTTPS git remotes
+// across github.com, GitHub Enterprise Server (e.g. github.comcast.com), and Gitea.
+func parseGitRemote(raw string) (host string, slug string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", false
+	}
+	if m := httpsRemoteRe.FindStringSubmatch(raw); len(m) == 3 {
+		return strings.ToLower(m[1]), strings.TrimSuffix(m[2], ".git"), true
+	}
+	if m := sshRemoteRe.FindStringSubmatch(raw); len(m) == 3 {
+		return strings.ToLower(m[1]), strings.TrimSuffix(m[2], ".git"), true
+	}
+	return "", "", false
+}
+
+func defaultAPIForHost(host string) (prov string, baseURL string) {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" || h == "github.com" {
+		return provider.KindGitHub, "https://api.github.com"
+	}
+	if strings.Contains(h, "gitea") || strings.Contains(h, "forgejo") {
+		return provider.KindGitea, "https://" + h
+	}
+	// Default enterprise git hosts (e.g. github.yourcorp.com) to GitHub Enterprise API v3.
+	return provider.KindGitHub, "https://" + h + "/api/v3"
+}
+
+func (c *ServerConfig) matchAccountForRemote(host, owner string) (Account, bool) {
+	for _, a := range c.Accounts {
+		if !strings.EqualFold(a.Name, owner) && !strings.EqualFold(a.ID, owner) {
+			continue
+		}
+		if host == "github.com" && (a.BaseURL == "" || strings.Contains(strings.ToLower(a.BaseURL), "github.com")) {
+			return a, true
+		}
+		if host != "" && strings.Contains(strings.ToLower(a.BaseURL), host) {
+			return a, true
+		}
+	}
+	return Account{}, false
+}
 
 type tsctlReposFile struct {
 	Repos []struct {
@@ -310,33 +357,43 @@ type tsctlReposFile struct {
 		Path    string `yaml:"path"`
 		Remote  string `yaml:"remote"`
 		Branch  string `yaml:"branch"`
+		Owner   string `yaml:"owner"`
+		Group   string `yaml:"group"`
 		Purpose string `yaml:"purpose"`
 	} `yaml:"repos"`
 }
 
-// SyncFromSources imports repos from tsctl's repos.yaml and scans configured local git roots.
+// SyncFromSources imports repos from an optional repos.yaml and scans configured local git roots.
 func (c *ServerConfig) SyncFromSources() (importedYAML int, importedScan int) {
 	if p := strings.TrimSpace(c.TsctlReposYAML); p != "" {
 		if raw, err := os.ReadFile(p); err == nil {
 			var rf tsctlReposFile
 			if yaml.Unmarshal(raw, &rf) == nil {
 				for _, r := range rf.Repos {
-					m := githubSlugRe.FindStringSubmatch(strings.TrimSpace(r.Remote))
-					if len(m) != 2 {
+					host, slug, ok := parseGitRemote(r.Remote)
+					if !ok {
 						continue
 					}
-					slug := m[1]
 					parts := strings.SplitN(slug, "/", 2)
-					acctID := strings.ToLower(parts[0])
-					if _, exists := c.AccountByID(acctID); !exists {
-						continue
+					acct, matched := c.matchAccountForRemote(host, parts[0])
+					if !matched {
+						prov, baseURL := defaultAPIForHost(host)
+						acctID := strings.ToLower(parts[0])
+						if host != "github.com" {
+							acctID = strings.ToLower(host + "-" + parts[0])
+						}
+						acct = Account{ID: acctID, Name: parts[0], Kind: "org", Provider: prov, BaseURL: baseURL}
+						_ = c.UpsertAccount(acct)
 					}
+					group := strings.TrimSpace(r.Group)
 					_ = c.UpsertRepo(RepoEntry{
 						Slug:          slug,
-						AccountID:     acctID,
+						AccountID:     acct.ID,
 						Name:          parts[1],
-						Provider:      provider.KindGitHub,
-						BaseURL:       "https://api.github.com",
+						Group:         group,
+						Provider:      acct.Provider,
+						BaseURL:       acct.BaseURL,
+						TokenEnv:      acct.TokenEnv,
 						LocalPath:     r.Path,
 						RepoKey:       r.Key,
 						DefaultBranch: r.Branch,
@@ -350,6 +407,7 @@ func (c *ServerConfig) SyncFromSources() (importedYAML int, importedScan int) {
 		}
 	}
 
+	autoRegister := len(c.Accounts) == 0
 	for _, root := range c.LocalScanRoots {
 		root = strings.TrimSpace(root)
 		if root == "" {
@@ -371,20 +429,30 @@ func (c *ServerConfig) SyncFromSources() (importedYAML int, importedScan int) {
 			if _, serr := os.Stat(filepath.Join(path, ".git")); serr == nil {
 				cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
 				if out, gerr := cmd.Output(); gerr == nil {
-					m := githubSlugRe.FindStringSubmatch(strings.TrimSpace(string(out)))
-					if len(m) == 2 {
-						slug := m[1]
+					host, slug, ok := parseGitRemote(string(out))
+					if ok {
 						parts := strings.SplitN(slug, "/", 2)
-						acctID := strings.ToLower(parts[0])
-						if _, ok := c.AccountByID(acctID); ok {
+						acct, matched := c.matchAccountForRemote(host, parts[0])
+						if !matched && autoRegister {
+							prov, baseURL := defaultAPIForHost(host)
+							acctID := strings.ToLower(parts[0])
+							if host != "github.com" {
+								acctID = strings.ToLower(host + "-" + parts[0])
+							}
+							acct = Account{ID: acctID, Name: parts[0], Kind: "org", Provider: prov, BaseURL: baseURL}
+							_ = c.UpsertAccount(acct)
+							matched = true
+						}
+						if matched {
 							existing, had := c.RepoBySlug(slug)
 							if !had || existing.LocalPath == "" {
 								_ = c.UpsertRepo(RepoEntry{
 									Slug:      slug,
-									AccountID: acctID,
+									AccountID: acct.ID,
 									Name:      parts[1],
-									Provider:  provider.KindGitHub,
-									BaseURL:   "https://api.github.com",
+									Provider:  acct.Provider,
+									BaseURL:   acct.BaseURL,
+									TokenEnv:  acct.TokenEnv,
 									LocalPath: path,
 									RepoKey:   parts[1],
 									Source:    "local-scan",

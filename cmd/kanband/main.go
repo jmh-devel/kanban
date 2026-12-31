@@ -75,7 +75,16 @@ func main() {
 	if *ttlSeconds > 0 {
 		cfg.CacheTTLSeconds = *ttlSeconds
 	}
+	if envCacheDir := strings.TrimSpace(os.Getenv("KANBAN_CACHE_DIR")); envCacheDir != "" {
+		cfg.CacheDir = envCacheDir
+	}
+	if envTsctlURL := strings.TrimSpace(os.Getenv("KANBAN_TSCTL_SERVER_URL")); envTsctlURL != "" {
+		cfg.TsctlServerURL = envTsctlURL
+	}
 	listenAddr := strings.TrimSpace(*addr)
+	if listenAddr == "" {
+		listenAddr = strings.TrimSpace(os.Getenv("KANBAN_LISTEN_ADDR"))
+	}
 	if listenAddr == "" {
 		listenAddr = cfg.ListenAddr
 	}
@@ -85,6 +94,11 @@ func main() {
 	hub, err := web.NewHubServer(*configPath, cfg, router, boardCache)
 	if err != nil {
 		log.Fatalf("init hub server: %v", err)
+	}
+	authCfg := web.AuthConfigFromEnv()
+	hub.SetAuthConfig(authCfg)
+	if authCfg.ProtectedMode {
+		log.Printf("kanband protected mode enabled (login_url=%s allowed_hosts=%v)", authCfg.LoginURL, authCfg.AllowedHosts)
 	}
 
 	if err := hub.Serve(listenAddr); err != nil {

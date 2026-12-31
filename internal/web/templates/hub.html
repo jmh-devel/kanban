@@ -443,6 +443,7 @@
           <div class="field"><label>Runner</label><select id="dpRunner"></select></div>
           <div class="field"><label>Mode</label><select id="dpMode"></select></div>
         </div>
+        <div id="dpRunnerStatus" style="font-size:11.5px;color:var(--text-muted)"></div>
         <pre id="dpPreview" class="cmd-preview">Loading dispatch preview…</pre>
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <button id="btnEnqueueTsctl" title="Add this issue to tsctl-server's quota-paced dispatch queue">Enqueue to tsctl Queue</button>
@@ -1263,16 +1264,45 @@ function jumpToIssue(num) {
 
 async function loadDispatchOptions(issueNum, runner = '', mode = '') {
   const pre = document.getElementById('dpPreview');
+  const statusEl = document.getElementById('dpRunnerStatus');
+  const runBtn = document.getElementById('btnRunDispatch');
   pre.textContent = 'Loading dispatch preview…';
+  if (statusEl) statusEl.textContent = '';
   try {
     const q = new URLSearchParams({ repo: state.currentSlug, issue: String(issueNum) });
     if (runner) q.set('runner', runner);
     if (mode) q.set('mode', mode);
     const opt = await api('/api/dispatch/options?' + q.toString());
     const rSel = document.getElementById('dpRunner');
-    rSel.innerHTML = (opt.runners || []).map(r => `<option value="${esc(r)}"${r === opt.runner ? ' selected' : ''}>${esc(r)}</option>`).join('');
+    const details = opt.runner_details || [];
+    const byId = {};
+    for (const d of details) byId[d.id] = d;
+    rSel.innerHTML = (opt.runners || []).map(r => {
+      const d = byId[r];
+      let label = r;
+      if (d) {
+        const dot = d.kind === 'manual' ? '◈' : (d.available_local ? '●' : '○');
+        const tag = d.kind === 'manual' ? 'preview' : (d.available_local ? 'local ready' : 'tsctl/remote');
+        label = `${dot} ${d.id} — ${d.display_name} (${tag})`;
+      }
+      return `<option value="${esc(r)}"${r === opt.runner ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('');
     const mSel = document.getElementById('dpMode');
     mSel.innerHTML = (opt.modes || []).map(m => `<option value="${esc(m)}"${m === opt.mode ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    const cur = byId[opt.runner];
+    if (statusEl && cur) {
+      if (cur.kind === 'manual') {
+        statusEl.innerHTML = `<span style="color:var(--accent)">◈ Manual preview only</span> — records command without running locally.`;
+      } else if (cur.available_local) {
+        statusEl.innerHTML = `<span style="color:var(--green)">● Local CLI ready</span> (<code>${esc(cur.binary || cur.id)}</code> · tsctl: <code>${esc(cur.tsctl_runner || cur.id)}</code>)`;
+      } else {
+        statusEl.innerHTML = `<span style="color:var(--amber)">○ ${esc(cur.unavailable_reason || 'Not installed on this host')}</span> — <strong>Enqueue to tsctl Queue</strong> dispatches remotely as <code>${esc(cur.tsctl_runner || cur.id)}</code>.`;
+      }
+    }
+    if (runBtn && cur) {
+      runBtn.disabled = cur.kind === 'local_cli' && !cur.available_local;
+      runBtn.title = runBtn.disabled ? (cur.unavailable_reason || 'CLI not installed locally') : 'Execute local dispatch now';
+    }
     pre.textContent = opt.error ? ('⚠ ' + opt.error) : (opt.preview || '(no preview)');
   } catch (err) {
     pre.textContent = 'Dispatch options unavailable: ' + err.message;

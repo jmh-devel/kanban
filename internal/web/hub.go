@@ -709,7 +709,7 @@ func (h *HubServer) handleHubDispatchOptions(w http.ResponseWriter, r *http.Requ
 	}
 	issue, _ := strconv.Atoi(r.URL.Query().Get("issue"))
 	preview, previewErr := agent.Preview(cfg, repoEntry.Slug, issue, runner, mode)
-	runnerCfg := cfg.Runners[runner]
+	runnerCfg := cfg.Runner(runner)
 	requiresRepoKey := runnerCfg.Capabilities.RequiresRepoKey || runnerCfg.Kind == "tsctl_dispatch"
 	resp := map[string]any{
 		"repo":              repoEntry.Slug,
@@ -718,6 +718,7 @@ func (h *HubServer) handleHubDispatchOptions(w http.ResponseWriter, r *http.Requ
 		"runner":            runner,
 		"mode":              mode,
 		"runners":           cfg.RunnerNames(),
+		"runner_details":    agent.ProbeRunners(cfg),
 		"modes":             []string{"implement", "plan", "review", "audit"},
 		"preview":           preview,
 		"requires_repo_key": requiresRepoKey,
@@ -762,6 +763,7 @@ func (h *HubServer) handleHubDispatch(w http.ResponseWriter, r *http.Request) {
 		Issue:            req.Issue,
 		Runner:           req.Runner,
 		Mode:             req.Mode,
+		WorkDir:          repoEntry.LocalPath,
 		ConfirmDuplicate: req.ConfirmDuplicate,
 	})
 	if err != nil {
@@ -936,8 +938,11 @@ func (h *HubServer) handleTsctlQueueEnqueue(w http.ResponseWriter, r *http.Reque
 		repoKey = repoEntry.Name
 	}
 	runner := strings.TrimSpace(req.Runner)
-	if runner == "" {
+	if runner == "" || strings.EqualFold(runner, state.ManualRunner) {
 		runner = "antigravity"
+	} else {
+		cfg, _ := h.enrichedStateConfig(repoEntry)
+		runner = agent.TsctlRunnerName(cfg, runner)
 	}
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {

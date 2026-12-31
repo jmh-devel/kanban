@@ -210,4 +210,18 @@ func TestHubServerCatalogCacheAndMutations(t *testing.T) {
 	if _, ok := graphResp["graph"]; !ok {
 		t.Fatalf("expected graph field in /api/graph response: %v", graphResp)
 	}
+
+	// 9. Verify full-spectrum dispatch runners (codex, claude, copilot, agy, grok, manual)
+	t.Setenv("KANBAN_CONFIG_DIR", t.TempDir())
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/dispatch/options?repo=tacitness/dagobah-infra&issue=1&runner=agy&mode=implement", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dispatch options failed: %d %s", rec.Code, rec.Body.String())
+	}
+	bodyStr := rec.Body.String()
+	for _, want := range []string{`"codex"`, `"claude"`, `"copilot"`, `"agy"`, `"grok"`, `"manual"`, `"runner_details"`, `--no-server`, `accept-edits`} {
+		if !strings.Contains(bodyStr, want) {
+			t.Fatalf("dispatch options missing %s:\n%s", want, bodyStr)
+		}
+	}
 }

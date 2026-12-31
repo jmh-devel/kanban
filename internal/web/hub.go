@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,13 +23,30 @@ import (
 
 // HubServer serves the multi-organization, multi-repository kanband web hub.
 type HubServer struct {
-	mu         sync.RWMutex
-	cfgPath    string
-	cfg        registry.ServerConfig
-	router     *provider.Router
-	boardCache *cache.BoardCache
-	hubHTML    []byte
-	httpClient *http.Client
+	mu          sync.RWMutex
+	cfgPath     string
+	cfg         registry.ServerConfig
+	authCfg     AuthConfig
+	tsctlAPIKey string
+	router      *provider.Router
+	boardCache  *cache.BoardCache
+	hubHTML     []byte
+	httpClient  *http.Client
+}
+
+// SetAuthConfig configures protected-mode login gating on the hub server.
+func (h *HubServer) SetAuthConfig(authCfg AuthConfig) {
+	h.mu.Lock()
+	h.authCfg = authCfg
+	h.mu.Unlock()
+}
+
+// SetTsctlAPIKey configures an optional Bearer token sent when proxying
+// orchestration requests to a protected tsctl-server instance.
+func (h *HubServer) SetTsctlAPIKey(key string) {
+	h.mu.Lock()
+	h.tsctlAPIKey = strings.TrimSpace(key)
+	h.mu.Unlock()
 }
 
 func NewHubServer(cfgPath string, cfg registry.ServerConfig, router *provider.Router, boardCache *cache.BoardCache) (*HubServer, error) {
@@ -44,13 +62,23 @@ func NewHubServer(cfgPath string, cfg registry.ServerConfig, router *provider.Ro
 		boardCache = cache.NewBoardCache(cfg.CacheDir, ttl, router)
 	}
 	return &HubServer{
-		cfgPath:    cfgPath,
-		cfg:        cfg,
-		router:     router,
-		boardCache: boardCache,
-		hubHTML:    rawHTML,
-		httpClient: &http.Client{Timeout: 2500 * time.Millisecond},
+		cfgPath:     cfgPath,
+		cfg:         cfg,
+		tsctlAPIKey: strings.TrimSpace(firstNonEmptyEnv("KANBAN_TSCTL_API_KEY", "TSCTL_API_KEY")),
+		router:      router,
+		boardCache:  boardCache,
+		hubHTML:     rawHTML,
+		httpClient:  &http.Client{Timeout: 5 * time.Second},
 	}, nil
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (h *HubServer) Handler() http.Handler {
@@ -73,7 +101,7 @@ func (h *HubServer) Handler() http.Handler {
 	mux.HandleFunc("/api/tsctl/orchestrator/toggle", h.handleTsctlOrchestratorToggle)
 	mux.HandleFunc("/api/tsctl/orchestrator/tick", h.handleTsctlOrchestratorTick)
 	mux.HandleFunc("/api/tsctl/queue/enqueue", h.handleTsctlQueueEnqueue)
-	return requestLogger(mux)
+	return requestLogger(h.wrapAuth(mux))
 }
 
 func (h *HubServer) Serve(addr string) error {
@@ -684,9 +712,7 @@ func (h *HubServer) handleTsctlStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	h.mu.RLock()
-	baseURL := strings.TrimRight(strings.TrimSpace(h.cfg.TsctlServerURL), "/")
-	h.mu.RUnlock()
+	baseURL := h.tsctlBaseURL()
 	if baseURL == "" {
 		writeJSON(w, map[string]any{"reachable": false, "url": "", "error": "tsctl_server_url not configured"})
 		return
@@ -714,6 +740,9 @@ func (h *HubServer) handleTsctlStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HubServer) tsctlBaseURL() string {
+	if envURL := strings.TrimSpace(os.Getenv("KANBAN_TSCTL_SERVER_URL")); envURL != "" {
+		return strings.TrimRight(envURL, "/")
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return strings.TrimRight(strings.TrimSpace(h.cfg.TsctlServerURL), "/")
@@ -734,6 +763,12 @@ func (h *HubServer) proxyTsctlJSON(ctx context.Context, method, path string, bod
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	h.mu.RLock()
+	apiKey := h.tsctlAPIKey
+	h.mu.RUnlock()
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	resp, err := h.httpClient.Do(req)
 	if err != nil {

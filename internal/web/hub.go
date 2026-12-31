@@ -15,6 +15,7 @@ import (
 
 	"github.com/jmh-devel/kanban/internal/agent"
 	"github.com/jmh-devel/kanban/internal/cache"
+	"github.com/jmh-devel/kanban/internal/deps"
 	"github.com/jmh-devel/kanban/internal/github"
 	"github.com/jmh-devel/kanban/internal/provider"
 	"github.com/jmh-devel/kanban/internal/registry"
@@ -31,6 +32,7 @@ type HubServer struct {
 	router      *provider.Router
 	boardCache  *cache.BoardCache
 	hubHTML     []byte
+	avatarPNG   []byte
 	httpClient  *http.Client
 }
 
@@ -54,6 +56,10 @@ func NewHubServer(cfgPath string, cfg registry.ServerConfig, router *provider.Ro
 	if err != nil {
 		return nil, fmt.Errorf("read embedded hub.html: %w", err)
 	}
+	rawAvatar, err := templateFS.ReadFile("templates/gitjeera-avatar.png")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded gitjeera-avatar.png: %w", err)
+	}
 	if router == nil {
 		router = provider.NewDefaultRouter()
 	}
@@ -68,6 +74,7 @@ func NewHubServer(cfgPath string, cfg registry.ServerConfig, router *provider.Ro
 		router:      router,
 		boardCache:  boardCache,
 		hubHTML:     rawHTML,
+		avatarPNG:   rawAvatar,
 		httpClient:  &http.Client{Timeout: 5 * time.Second},
 	}, nil
 }
@@ -84,6 +91,7 @@ func firstNonEmptyEnv(keys ...string) string {
 func (h *HubServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", h.handleHubIndex)
+	mux.HandleFunc("/assets/gitjeera-avatar.png", h.handleHubAvatar)
 	mux.HandleFunc("/healthz", h.handleHubHealth)
 	mux.HandleFunc("/api/catalog", h.handleCatalog)
 	mux.HandleFunc("/api/catalog/sync", h.handleCatalogSync)
@@ -91,6 +99,7 @@ func (h *HubServer) Handler() http.Handler {
 	mux.HandleFunc("/api/accounts/", h.handleAccountByID)
 	mux.HandleFunc("/api/repos", h.handleRepos)
 	mux.HandleFunc("/api/board", h.handleHubBoard)
+	mux.HandleFunc("/api/graph", h.handleHubGraph)
 	mux.HandleFunc("/api/issues/move", h.handleHubIssueMove)
 	mux.HandleFunc("/api/issues/create", h.handleHubIssueCreate)
 	mux.HandleFunc("/api/issues/edit", h.handleHubIssueEdit)
@@ -133,6 +142,19 @@ func (h *HubServer) handleHubIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(h.hubHTML)
+}
+
+func (h *HubServer) handleHubAvatar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(h.avatarPNG)
 }
 
 func (h *HubServer) handleHubHealth(w http.ResponseWriter, r *http.Request) {
@@ -429,15 +451,58 @@ func (h *HubServer) handleHubBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	graph := deps.Build(resp.Board)
 	writeJSON(w, map[string]any{
 		"repo_entry":    repoEntry,
 		"board":         resp.Board,
+		"deps":          graph.SummaryByNumber(),
+		"graph_stats":   graph.Stats,
 		"cached":        resp.Cached,
 		"stale":         resp.Stale,
 		"etag_hit":      resp.ETagHit,
 		"fetched_at":    resp.FetchedAt,
 		"checked_at":    resp.CheckedAt,
 		"ttl_seconds":   resp.TTLSeconds,
+		"stale_warning": resp.StaleWarning,
+	})
+}
+
+func (h *HubServer) handleHubGraph(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	slug := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if slug == "" {
+		writeJSONError(w, http.StatusBadRequest, "repo query parameter is required (e.g. ?repo=tacitness/dagobah-infra)")
+		return
+	}
+	repoEntry, ok := h.lookupRepo(slug)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("repo %q is not registered in kanband catalog", slug))
+		return
+	}
+
+	forceRefresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	resp, err := h.boardCache.Get(ctx, repoEntry.Ref(), github.BoardOptions{
+		DoneWindowDays: github.DefaultDoneDays,
+	}, forceRefresh)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	graph := deps.Build(resp.Board)
+	writeJSON(w, map[string]any{
+		"repo_entry":    repoEntry,
+		"graph":         graph,
+		"cached":        resp.Cached,
+		"stale":         resp.Stale,
+		"etag_hit":      resp.ETagHit,
+		"fetched_at":    resp.FetchedAt,
+		"checked_at":    resp.CheckedAt,
 		"stale_warning": resp.StaleWarning,
 	})
 }
@@ -644,7 +709,7 @@ func (h *HubServer) handleHubDispatchOptions(w http.ResponseWriter, r *http.Requ
 	}
 	issue, _ := strconv.Atoi(r.URL.Query().Get("issue"))
 	preview, previewErr := agent.Preview(cfg, repoEntry.Slug, issue, runner, mode)
-	runnerCfg := cfg.Runners[runner]
+	runnerCfg := cfg.Runner(runner)
 	requiresRepoKey := runnerCfg.Capabilities.RequiresRepoKey || runnerCfg.Kind == "tsctl_dispatch"
 	resp := map[string]any{
 		"repo":              repoEntry.Slug,
@@ -653,6 +718,7 @@ func (h *HubServer) handleHubDispatchOptions(w http.ResponseWriter, r *http.Requ
 		"runner":            runner,
 		"mode":              mode,
 		"runners":           cfg.RunnerNames(),
+		"runner_details":    agent.ProbeRunners(cfg),
 		"modes":             []string{"implement", "plan", "review", "audit"},
 		"preview":           preview,
 		"requires_repo_key": requiresRepoKey,
@@ -697,6 +763,7 @@ func (h *HubServer) handleHubDispatch(w http.ResponseWriter, r *http.Request) {
 		Issue:            req.Issue,
 		Runner:           req.Runner,
 		Mode:             req.Mode,
+		WorkDir:          repoEntry.LocalPath,
 		ConfirmDuplicate: req.ConfirmDuplicate,
 	})
 	if err != nil {
@@ -871,8 +938,11 @@ func (h *HubServer) handleTsctlQueueEnqueue(w http.ResponseWriter, r *http.Reque
 		repoKey = repoEntry.Name
 	}
 	runner := strings.TrimSpace(req.Runner)
-	if runner == "" {
+	if runner == "" || strings.EqualFold(runner, state.ManualRunner) {
 		runner = "antigravity"
+	} else {
+		cfg, _ := h.enrichedStateConfig(repoEntry)
+		runner = agent.TsctlRunnerName(cfg, runner)
 	}
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {

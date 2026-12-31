@@ -357,3 +357,48 @@ func TestBuildColumnsDoneSectionDoesNotLeakIntoBacklog(t *testing.T) {
 		t.Fatalf("done should contain only issue #3, got %#v", columns[3].issues)
 	}
 }
+
+func TestTUIDependencyBadgesExpandAndGraphOverlay(t *testing.T) {
+	board := github.Board{
+		Repo: repo.Details{Slug: "jmh-devel/kanban"},
+		Sections: []github.Section{
+			{
+				Title: "Backlog",
+				Issues: []github.Issue{
+					{Number: 10, Title: "Foundation API", State: "open"},
+					{Number: 11, Title: "DAG Renderer", Body: "Blocked by #10", State: "open"},
+				},
+			},
+		},
+	}
+
+	m := newModel(board, nil, nil)
+	m.plain = true
+	m.width = 120
+	m.height = 36
+
+	view := m.View()
+	if !strings.Contains(view, "[BLOCKED]") {
+		t.Fatalf("expected [BLOCKED] badge on blocked card in TUI view:\n%s", view)
+	}
+
+	// Move to issue #11 and expand.
+	m.moveSelection(1)
+	m.openExpand()
+	expanded := m.expanded.View()
+	if !strings.Contains(expanded, "Dependencies:") || !strings.Contains(expanded, "Blocked by: #10") {
+		t.Fatalf("expected Dependencies section in expanded TUI detail:\n%s", expanded)
+	}
+
+	// Open dependency graph overlay with 'p'.
+	m.mode = modeBoard
+	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+	gm := next.(model)
+	if gm.mode != modeGraph {
+		t.Fatalf("expected modeGraph after pressing p, got %v", gm.mode)
+	}
+	graphView := gm.expanded.View()
+	if !strings.Contains(graphView, "GitJeera Dependency Graph") || !strings.Contains(graphView, "#10") || !strings.Contains(graphView, "#11") {
+		t.Fatalf("expected dependency graph content in TUI graph overlay:\n%s", graphView)
+	}
+}

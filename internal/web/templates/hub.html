@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kanband · Multi-Org Kanban Hub</title>
+<title>GitJeera · Multi-Org Kanban &amp; Dependency Hub</title>
+<link rel="icon" type="image/png" href="/assets/gitjeera-avatar.png">
 <style>
   :root {
     --bg: #0b101b;
@@ -70,7 +71,16 @@
   }
   .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .brand { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
-  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .brand-avatar {
+    width: 26px; height: 26px; border-radius: 7px; object-fit: cover;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.22);
+    flex-shrink: 0;
+  }
+  .brand-sub {
+    font-size: 10px; font-weight: 600; color: var(--text-dim);
+    padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border);
+  }
   .tsctl-pill {
     font-size: 11px; padding: 3px 8px; border-radius: 999px;
     border: 1px solid var(--border); color: var(--text-muted);
@@ -203,6 +213,58 @@
     font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
     background: var(--purple-bg); color: var(--purple); border: 1px solid rgba(167,139,250,0.4);
   }
+  .dep-chip {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .dep-chip.blocked { background: var(--red-bg); color: #fca5a5; border: 1px solid rgba(248,113,113,0.45); }
+  .dep-chip.crit { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(251,191,36,0.45); }
+  .dep-chip.blocks { background: var(--accent-bg); color: #93c5fd; border: 1px solid rgba(96,165,250,0.4); }
+  .dep-chip.clickable { cursor: pointer; }
+  .dep-chip.clickable:hover { filter: brightness(1.18); }
+  .card.is-blocked { border-left: 3px solid var(--red); }
+
+  .view-toggle {
+    display: inline-flex; border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; background: var(--bg-input);
+  }
+  .view-toggle button {
+    border: 0; border-radius: 0; background: transparent; padding: 5px 11px;
+    font-size: 12.5px; font-weight: 600; color: var(--text-muted);
+  }
+  .view-toggle button.active {
+    background: var(--accent-bg); color: #fff; box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .graph-shell {
+    height: 100%; display: flex; flex-direction: column; gap: 10px;
+    background: rgba(17, 24, 39, 0.72); border: 1px solid var(--border);
+    border-radius: var(--radius); overflow: hidden;
+  }
+  .graph-toolbar {
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--bg-panel); font-size: 12px;
+  }
+  .graph-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .graph-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--text-muted); }
+  .graph-controls label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .graph-viewport {
+    flex: 1; overflow: auto; position: relative;
+    background-image: radial-gradient(rgba(148,163,184,0.12) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  .graph-svg { display: block; transform-origin: 0 0; }
+  .dag-node { cursor: pointer; transition: opacity 0.12s; }
+  .dag-node.dimmed { opacity: 0.25; }
+  .dag-edge { fill: none; transition: opacity 0.12s, stroke-width 0.12s; }
+  .dag-edge.dimmed { opacity: 0.14; }
+  .dag-edge.hi { stroke-width: 2.8 !important; opacity: 1 !important; }
+  .dep-modal-box {
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    background: rgba(14, 21, 37, 0.85); display: flex; flex-direction: column; gap: 6px;
+  }
+  .dep-modal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
   .ms-header {
     font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
     color: var(--text-dim); font-weight: 700; padding: 6px 2px 2px; border-bottom: 1px dashed var(--border);
@@ -254,7 +316,11 @@
   <aside class="sidebar">
     <div class="sb-header">
       <div class="brand-row">
-        <div class="brand"><span class="dot"></span> kanband</div>
+        <div class="brand" title="GitJeera — Git-first Kanban &amp; Dependency Hub">
+          <img class="brand-avatar" src="/assets/gitjeera-avatar.png" alt="GitJeera">
+          <span>GitJeera</span>
+          <span class="brand-sub">kanband</span>
+        </div>
         <a id="tsctlPill" class="tsctl-pill" href="#" target="_blank" rel="noopener" style="display:none">tsctl</a>
       </div>
       <div class="sb-actions">
@@ -274,9 +340,13 @@
           <h1 id="repoTitle" class="repo-title">Select a repository</h1>
           <span id="repoProviderBadge" class="badge" style="display:none"></span>
         </div>
-        <div id="repoMeta" class="repo-meta">Multi-org GitHub &amp; Gitea Kanban Hub</div>
+        <div id="repoMeta" class="repo-meta">GitJeera · Git-first Multi-Org Kanban &amp; Dependency Hub</div>
       </div>
       <div class="topbar-right">
+        <div class="view-toggle" role="tablist" aria-label="Board or Dependency Graph view">
+          <button id="btnViewBoard" class="active" onclick="setViewMode('board')" title="Kanban Board (v)">Board</button>
+          <button id="btnViewGraph" onclick="setViewMode('graph')" title="Dependency Graph DAG (v)">Graph <span id="graphBlockedBadge" class="badge" style="display:none;margin-left:3px;border-color:rgba(248,113,113,0.5);color:#fca5a5"></span></button>
+        </div>
         <span id="cachePill" class="cache-pill" style="display:none"></span>
         <button id="btnOrchestrator" style="display:none" title="Autonomous quota-paced tsctl orchestrator &amp; remote host slots">Orchestrator</button>
         <button id="btnRefresh" title="Conditional refresh using ETag (r)" disabled>Refresh</button>
@@ -362,12 +432,18 @@
       </div>
       <div class="field"><label>Body</label><textarea id="eiBody" rows="8"></textarea></div>
 
+      <div id="eiDepsBox" class="dep-modal-box" style="display:none">
+        <div style="font-weight:700;font-size:12px;color:var(--accent)">Dependencies (GitJeera DAG)</div>
+        <div id="eiDepsContent" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px">
         <div style="font-weight:700;font-size:12.5px;color:var(--purple)">Agent Dispatch (tsctl / local runners)</div>
         <div class="field-row">
           <div class="field"><label>Runner</label><select id="dpRunner"></select></div>
           <div class="field"><label>Mode</label><select id="dpMode"></select></div>
         </div>
+        <div id="dpRunnerStatus" style="font-size:11.5px;color:var(--text-muted)"></div>
         <pre id="dpPreview" class="cmd-preview">Loading dispatch preview…</pre>
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <button id="btnEnqueueTsctl" title="Add this issue to tsctl-server's quota-paced dispatch queue">Enqueue to tsctl Queue</button>
@@ -488,6 +564,11 @@ const state = {
   collapsedOrgs: new Set(),
   currentSlug: '',
   currentBoardResp: null,
+  currentGraphResp: null,
+  viewMode: 'board',
+  graphConnectedOnly: true,
+  graphHighlightCrit: true,
+  graphZoom: 1,
   editingIssue: null,
   editingLane: 'backlog',
   dragPayload: null
@@ -672,9 +753,15 @@ async function selectRepo(slug, forceRefresh = false) {
   try {
     const resp = await api(`/api/board?repo=${encodeURIComponent(slug)}&refresh=${forceRefresh ? '1' : '0'}&group_by=${groupBy}`);
     state.currentBoardResp = resp;
+    state.currentGraphResp = null;
     updateRepoHeader(resp);
     populateFilters(resp.board);
-    renderBoard();
+    updateGraphHeaderBadge(resp.graph_stats);
+    if (state.viewMode === 'graph') {
+      await loadAndRenderGraph(forceRefresh);
+    } else {
+      renderBoard();
+    }
     // Refresh catalog counts quietly so sidebar badge stays accurate
     api('/api/catalog').then(c => { state.catalog = c; renderOrgTree(); }).catch(() => {});
   } catch (err) {
@@ -763,7 +850,18 @@ function renderCard(iss, laneId) {
   }).join('');
   const ms = iss.milestone && iss.milestone.title ? `<span>🎯 ${esc(iss.milestone.title)}</span>` : '<span></span>';
   const agentChip = iss.agent ? `<span class="agent-chip">${esc(iss.agent.runner)} · ${esc(iss.agent.status)}</span>` : '';
-  return `<div class="card" draggable="true" data-issue="${iss.number}" data-lane="${laneId}"
+  const depsMap = (state.currentBoardResp && state.currentBoardResp.deps) || {};
+  const dep = depsMap[String(iss.number)] || depsMap[iss.number];
+  const depBadges = [];
+  if (dep && dep.is_blocked) {
+    const blockers = (dep.open_blockers || []).slice(0, 2).join(', ');
+    depBadges.push(`<span class="dep-chip blocked" title="Blocked by ${(dep.open_blockers || []).join(', ')}">⛔ Blocked (${esc(blockers)})</span>`);
+  }
+  if (dep && dep.on_critical_path) {
+    depBadges.push(`<span class="dep-chip crit" title="On longest open critical path">★ Critical</span>`);
+  }
+  const blockedCls = dep && dep.is_blocked ? ' is-blocked' : '';
+  return `<div class="card${blockedCls}" draggable="true" data-issue="${iss.number}" data-lane="${laneId}"
     ondragstart="onDragStart(event, ${iss.number}, '${laneId}')"
     ondragend="onDragEnd(event)"
     onclick="openIssueModal(${iss.number}, '${laneId}')">
@@ -772,9 +870,258 @@ function renderCard(iss, laneId) {
       ${agentChip}
     </div>
     <div class="card-title">${esc(iss.title)}</div>
+    ${depBadges.length ? `<div class="card-labels">${depBadges.join('')}</div>` : ''}
     ${labels ? `<div class="card-labels">${labels}</div>` : ''}
     <div class="card-foot">${ms}</div>
   </div>`;
+}
+
+function updateGraphHeaderBadge(stats) {
+  const b = document.getElementById('graphBlockedBadge');
+  if (!stats || !stats.blocked_issues) {
+    b.style.display = 'none';
+    return;
+  }
+  b.style.display = 'inline-block';
+  b.textContent = `${stats.blocked_issues} blocked`;
+}
+
+async function setViewMode(mode) {
+  state.viewMode = mode === 'graph' ? 'graph' : 'board';
+  document.getElementById('btnViewBoard').classList.toggle('active', state.viewMode === 'board');
+  document.getElementById('btnViewGraph').classList.toggle('active', state.viewMode === 'graph');
+  if (!state.currentSlug) return;
+  if (state.viewMode === 'graph') {
+    await loadAndRenderGraph(false);
+  } else {
+    renderBoard();
+  }
+}
+
+async function loadAndRenderGraph(forceRefresh = false) {
+  if (!state.currentSlug) return;
+  if (!forceRefresh && state.currentGraphResp && state.currentGraphResp.graph && state.currentGraphResp.graph.repo === state.currentSlug) {
+    renderGraph();
+    return;
+  }
+  document.getElementById('boardContainer').innerHTML = `<div class="empty-state">Building GitJeera dependency graph for ${esc(state.currentSlug)}…</div>`;
+  try {
+    const resp = await api(`/api/graph?repo=${encodeURIComponent(state.currentSlug)}&refresh=${forceRefresh ? '1' : '0'}`);
+    state.currentGraphResp = resp;
+    if (resp.graph && resp.graph.stats) updateGraphHeaderBadge(resp.graph.stats);
+    renderGraph();
+  } catch (err) {
+    setBanner('Failed to load dependency graph: ' + err.message, 'err');
+    document.getElementById('boardContainer').innerHTML = `<div class="empty-state">Could not load graph<br><small>${esc(err.message)}</small></div>`;
+  }
+}
+
+function renderGraph() {
+  if (!state.currentGraphResp || !state.currentGraphResp.graph) return;
+  const g = state.currentGraphResp.graph;
+  const stats = g.stats || {};
+  const allNodes = g.nodes || [];
+  const allEdges = g.edges || [];
+
+  const q = document.getElementById('issueSearch').value.trim().toLowerCase();
+  const ms = document.getElementById('milestoneFilter').value;
+  const lb = document.getElementById('labelFilter').value;
+
+  const hasEdges = allEdges.length > 0;
+  const connectedOnly = state.graphConnectedOnly && hasEdges;
+  const visibleNodes = allNodes.filter(n => {
+    if (connectedOnly && !(n.blocked_by && n.blocked_by.length) && !(n.blocks && n.blocks.length)) return false;
+    if (ms && n.milestone !== ms) return false;
+    if (lb && !(n.labels || []).includes(lb)) return false;
+    if (q) {
+      const hay = `${n.key} ${n.title || ''} ${(n.labels || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const visibleKeySet = new Set(visibleNodes.map(n => n.key));
+  const visibleEdges = allEdges.filter(e => visibleKeySet.has(e.from) && visibleKeySet.has(e.to));
+
+  const layerMap = new Map();
+  for (const n of visibleNodes) {
+    const l = n.layer || 0;
+    if (!layerMap.has(l)) layerMap.set(l, []);
+    layerMap.get(l).push(n);
+  }
+  const layers = [...layerMap.keys()].sort((a, b) => a - b);
+
+  const nodeW = 240, nodeH = 78, colGap = 92, rowGap = 24, padX = 36, padY = 54;
+  const pos = new Map();
+  let maxRows = 1;
+  layers.forEach((layerIdx, colIdx) => {
+    const colNodes = layerMap.get(layerIdx);
+    if (colNodes.length > maxRows) maxRows = colNodes.length;
+    colNodes.forEach((n, rowIdx) => {
+      pos.set(n.key, {
+        x: padX + colIdx * (nodeW + colGap),
+        y: padY + rowIdx * (nodeH + rowGap),
+        node: n
+      });
+    });
+  });
+
+  const svgW = Math.max(760, padX * 2 + Math.max(1, layers.length) * nodeW + Math.max(0, layers.length - 1) * colGap);
+  const svgH = Math.max(420, padY + maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap + 40);
+
+  const laneColor = lane => ({
+    'backlog': '#94a3b8',
+    'in-progress': '#60a5fa',
+    'review': '#a78bfa',
+    'done': '#34d399',
+    'external': '#64748b'
+  }[lane] || '#94a3b8');
+
+  let layerHeadersSVG = '';
+  layers.forEach((layerIdx, colIdx) => {
+    const x = padX + colIdx * (nodeW + colGap);
+    const label = layerIdx === 0 ? 'Layer 0 · Roots' : `Layer ${layerIdx}`;
+    layerHeadersSVG += `<text x="${x + 4}" y="26" fill="#647694" font-size="11" font-weight="700" letter-spacing="0.06em">${esc(label.toUpperCase())}</text>`;
+  });
+
+  let edgesSVG = '';
+  for (const e of visibleEdges) {
+    const a = pos.get(e.from);
+    const b = pos.get(e.to);
+    if (!a || !b) continue;
+    const x1 = a.x + nodeW;
+    const y1 = a.y + nodeH / 2;
+    const x2 = b.x;
+    const y2 = b.y + nodeH / 2;
+    let d;
+    if (x2 >= x1) {
+      const dx = Math.max(36, (x2 - x1) * 0.5);
+      d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    } else {
+      const arc = 48;
+      d = `M ${x1} ${y1} C ${x1 + arc} ${y1 - arc}, ${x2 - arc} ${y2 - arc}, ${x2} ${y2}`;
+    }
+    const isCrit = state.graphHighlightCrit && e.on_critical_path;
+    const stroke = e.in_cycle ? '#f87171' : isCrit ? '#fbbf24' : e.resolved ? '#34d399' : '#60a5fa';
+    const dash = (e.in_cycle || e.resolved) ? 'stroke-dasharray="6 4"' : '';
+    const sw = isCrit ? '2.5' : '1.7';
+    const marker = e.in_cycle ? 'url(#arr-red)' : isCrit ? 'url(#arr-amber)' : e.resolved ? 'url(#arr-green)' : 'url(#arr-blue)';
+    edgesSVG += `<path class="dag-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" d="${d}" stroke="${stroke}" stroke-width="${sw}" ${dash} marker-end="${marker}" opacity="${e.resolved ? '0.6' : '0.9'}"/>`;
+  }
+
+  let nodesSVG = '';
+  for (const n of visibleNodes) {
+    const p = pos.get(n.key);
+    if (!p) continue;
+    const isCrit = state.graphHighlightCrit && n.on_critical_path;
+    const borderCol = n.in_cycle ? '#f87171' : n.is_blocked ? '#f87171' : isCrit ? '#fbbf24' : '#354769';
+    const stripeCol = laneColor(n.lane);
+    const statusText = n.in_cycle ? '⟳ CYCLE' : n.is_blocked ? '⛔ BLOCKED' : n.state === 'closed' ? '✓ DONE' : n.state === 'external' ? '◇ EXT' : isCrit ? '★ CRIT' : '● READY';
+    const statusCol = n.in_cycle || n.is_blocked ? '#fca5a5' : n.state === 'closed' ? '#6ee7b7' : isCrit ? '#fde68a' : '#93c5fd';
+    const titleShort = (n.title || '').length > 31 ? (n.title || '').slice(0, 30) + '…' : (n.title || '');
+    const subText = n.is_blocked
+      ? `Blocked by ${(n.open_blockers || []).slice(0, 3).join(', ')}`
+      : (n.blocks && n.blocks.length ? `Blocks ${n.blocks.slice(0, 3).join(', ')}` : (n.lane || 'backlog'));
+    const subShort = subText.length > 34 ? subText.slice(0, 33) + '…' : subText;
+    const clickableAttr = n.state !== 'external' && n.number > 0 ? `onclick="openGraphIssue(${n.number}, '${esc(n.lane || 'backlog')}')"` : '';
+
+    nodesSVG += `<g class="dag-node" data-key="${esc(n.key)}" transform="translate(${p.x},${p.y})"
+      onmouseenter="highlightGraphNode('${esc(n.key)}')" onmouseleave="clearGraphHighlight()" ${clickableAttr}>
+      <rect width="${nodeW}" height="${nodeH}" rx="10" fill="#161f33" stroke="${borderCol}" stroke-width="${isCrit || n.is_blocked ? 1.8 : 1.1}"/>
+      <rect width="5" height="${nodeH}" rx="3" fill="${stripeCol}"/>
+      <text x="14" y="21" fill="#60a5fa" font-size="12" font-weight="700">${esc(n.key)}</text>
+      <text x="${nodeW - 10}" y="21" text-anchor="end" fill="${statusCol}" font-size="10.5" font-weight="700">${esc(statusText)}</text>
+      <text x="14" y="43" fill="#e6edf7" font-size="12.5" font-weight="600">${esc(titleShort)}</text>
+      <text x="14" y="63" fill="#8ea0bc" font-size="10.5">${esc(subShort)}</text>
+    </g>`;
+  }
+
+  const critStrip = (g.critical_path && g.critical_path.length >= 2)
+    ? `<span class="dep-chip crit">★ Critical Path (${g.critical_path.length}): ${esc(g.critical_path.join(' → '))}</span>`
+    : '';
+  const cycleStrip = (g.cycles && g.cycles.length > 0)
+    ? `<span class="dep-chip blocked">⟳ ${g.cycles.length} Cycle(s)</span>`
+    : '';
+
+  const emptyNote = !hasEdges
+    ? `<div style="padding:10px 14px;background:rgba(96,165,250,0.08);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted)">
+         No explicit dependency edges found yet in <strong>${esc(g.repo)}</strong>. Add <code>Blocked by #123</code>, <code>Depends on #45</code>, or <code>Blocks #78</code> to issue descriptions to draw edges automatically. Showing all ${visibleNodes.length} board issues below.
+       </div>`
+    : '';
+
+  const html = `<div class="graph-shell">
+    <div class="graph-toolbar">
+      <div class="graph-stats">
+        <span class="badge">Open: ${stats.open_issues || 0}</span>
+        <span class="badge gitea">Ready: ${stats.ready_issues || 0}</span>
+        <span class="badge" style="${stats.blocked_issues ? 'border-color:rgba(248,113,113,0.5);color:#fca5a5' : ''}">Blocked: ${stats.blocked_issues || 0}</span>
+        <span class="badge gh">Edges: ${stats.edge_count || 0}</span>
+        ${critStrip}
+        ${cycleStrip}
+      </div>
+      <div class="graph-controls">
+        ${hasEdges ? `<label><input type="checkbox" id="chkGraphConnected" ${state.graphConnectedOnly ? 'checked' : ''} onchange="state.graphConnectedOnly=this.checked;renderGraph()"> Connected only</label>` : ''}
+        <label><input type="checkbox" id="chkGraphCrit" ${state.graphHighlightCrit ? 'checked' : ''} onchange="state.graphHighlightCrit=this.checked;renderGraph()"> Highlight critical path</label>
+        <button onclick="setGraphZoom(state.graphZoom - 0.15)" title="Zoom out">−</button>
+        <span style="min-width:42px;text-align:center">${Math.round(state.graphZoom * 100)}%</span>
+        <button onclick="setGraphZoom(state.graphZoom + 0.15)" title="Zoom in">+</button>
+        <button onclick="setGraphZoom(1)" title="Reset zoom">100%</button>
+      </div>
+    </div>
+    ${emptyNote}
+    <div class="graph-viewport">
+      ${visibleNodes.length === 0
+        ? `<div class="empty-state">No issues match the current filter.</div>`
+        : `<svg class="graph-svg" width="${Math.round(svgW * state.graphZoom)}" height="${Math.round(svgH * state.graphZoom)}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/></marker>
+              <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/></marker>
+              <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/></marker>
+              <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/></marker>
+            </defs>
+            ${layerHeadersSVG}
+            ${edgesSVG}
+            ${nodesSVG}
+          </svg>`}
+    </div>
+  </div>`;
+  document.getElementById('boardContainer').innerHTML = html;
+  document.getElementById('filterStats').textContent = `Graph: ${visibleNodes.length} nodes · ${visibleEdges.length} edges`;
+}
+
+function setGraphZoom(z) {
+  state.graphZoom = Math.max(0.5, Math.min(1.8, Math.round(z * 100) / 100));
+  renderGraph();
+}
+
+function highlightGraphNode(key) {
+  const connected = new Set([key]);
+  document.querySelectorAll('.dag-edge').forEach(el => {
+    const f = el.getAttribute('data-from');
+    const t = el.getAttribute('data-to');
+    if (f === key || t === key) {
+      el.classList.add('hi');
+      el.classList.remove('dimmed');
+      connected.add(f);
+      connected.add(t);
+    } else {
+      el.classList.add('dimmed');
+      el.classList.remove('hi');
+    }
+  });
+  document.querySelectorAll('.dag-node').forEach(el => {
+    el.classList.toggle('dimmed', !connected.has(el.getAttribute('data-key')));
+  });
+}
+
+function clearGraphHighlight() {
+  document.querySelectorAll('.dag-edge').forEach(el => { el.classList.remove('dimmed', 'hi'); });
+  document.querySelectorAll('.dag-node').forEach(el => { el.classList.remove('dimmed'); });
+}
+
+function openGraphIssue(num, laneId) {
+  const lane = ['backlog', 'in-progress', 'review', 'done'].includes(laneId) ? laneId : 'backlog';
+  openIssueModal(num, lane);
 }
 
 function renderBoard() {
@@ -866,22 +1213,96 @@ function openIssueModal(issueNum, laneId) {
   document.getElementById('eiLane').value = laneId;
   document.getElementById('eiLabels').value = (iss.labels || []).map(l => l.name).join(', ');
   document.getElementById('eiBody').value = iss.body || '';
+
+  const depsMap = (state.currentBoardResp && state.currentBoardResp.deps) || {};
+  const dep = depsMap[String(iss.number)] || depsMap[iss.number];
+  const depBox = document.getElementById('eiDepsBox');
+  const depContent = document.getElementById('eiDepsContent');
+  if (dep && ((dep.blocked_by && dep.blocked_by.length) || (dep.blocks && dep.blocks.length) || dep.on_critical_path || dep.in_cycle)) {
+    const rows = [];
+    const chipFor = (key, cls) => {
+      const m = /^#(\d+)$/.exec(key);
+      if (m) return `<span class="dep-chip ${cls} clickable" onclick="jumpToIssue(${m[1]})">${esc(key)}</span>`;
+      return `<span class="dep-chip ${cls}">${esc(key)}</span>`;
+    };
+    if (dep.blocked_by && dep.blocked_by.length) {
+      const openSet = new Set(dep.open_blockers || []);
+      rows.push(`<div class="dep-modal-row"><span style="color:var(--text-muted);min-width:78px">Blocked by:</span>${dep.blocked_by.map(k => chipFor(k, openSet.has(k) ? 'blocked' : 'blocks')).join('')}</div>`);
+    }
+    if (dep.blocks && dep.blocks.length) {
+      rows.push(`<div class="dep-modal-row"><span style="color:var(--text-muted);min-width:78px">Blocks:</span>${dep.blocks.map(k => chipFor(k, 'blocks')).join('')}</div>`);
+    }
+    if (dep.on_critical_path || dep.in_cycle) {
+      const badges = [];
+      if (dep.on_critical_path) badges.push('<span class="dep-chip crit">★ Critical Path</span>');
+      if (dep.in_cycle) badges.push('<span class="dep-chip blocked">⟳ Dependency Cycle</span>');
+      rows.push(`<div class="dep-modal-row">${badges.join('')}</div>`);
+    }
+    depContent.innerHTML = rows.join('');
+    depBox.style.display = 'flex';
+  } else {
+    depBox.style.display = 'none';
+    depContent.innerHTML = '';
+  }
+
   document.getElementById('modalIssue').classList.add('open');
   loadDispatchOptions(issueNum);
 }
 
+function jumpToIssue(num) {
+  if (!state.currentBoardResp || !state.currentBoardResp.board) return;
+  const board = state.currentBoardResp.board;
+  for (const s of (board.sections || [])) {
+    if ((s.issues || []).some(i => i.number === num)) {
+      const l = LANES.find(x => x.title.toLowerCase() === (s.title || '').toLowerCase());
+      openIssueModal(num, l ? l.id : 'backlog');
+      return;
+    }
+  }
+  toast(`Issue #${num} is closed or outside the current Done window`);
+}
+
 async function loadDispatchOptions(issueNum, runner = '', mode = '') {
   const pre = document.getElementById('dpPreview');
+  const statusEl = document.getElementById('dpRunnerStatus');
+  const runBtn = document.getElementById('btnRunDispatch');
   pre.textContent = 'Loading dispatch preview…';
+  if (statusEl) statusEl.textContent = '';
   try {
     const q = new URLSearchParams({ repo: state.currentSlug, issue: String(issueNum) });
     if (runner) q.set('runner', runner);
     if (mode) q.set('mode', mode);
     const opt = await api('/api/dispatch/options?' + q.toString());
     const rSel = document.getElementById('dpRunner');
-    rSel.innerHTML = (opt.runners || []).map(r => `<option value="${esc(r)}"${r === opt.runner ? ' selected' : ''}>${esc(r)}</option>`).join('');
+    const details = opt.runner_details || [];
+    const byId = {};
+    for (const d of details) byId[d.id] = d;
+    rSel.innerHTML = (opt.runners || []).map(r => {
+      const d = byId[r];
+      let label = r;
+      if (d) {
+        const dot = d.kind === 'manual' ? '◈' : (d.available_local ? '●' : '○');
+        const tag = d.kind === 'manual' ? 'preview' : (d.available_local ? 'local ready' : 'tsctl/remote');
+        label = `${dot} ${d.id} — ${d.display_name} (${tag})`;
+      }
+      return `<option value="${esc(r)}"${r === opt.runner ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('');
     const mSel = document.getElementById('dpMode');
     mSel.innerHTML = (opt.modes || []).map(m => `<option value="${esc(m)}"${m === opt.mode ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    const cur = byId[opt.runner];
+    if (statusEl && cur) {
+      if (cur.kind === 'manual') {
+        statusEl.innerHTML = `<span style="color:var(--accent)">◈ Manual preview only</span> — records command without running locally.`;
+      } else if (cur.available_local) {
+        statusEl.innerHTML = `<span style="color:var(--green)">● Local CLI ready</span> (<code>${esc(cur.binary || cur.id)}</code> · tsctl: <code>${esc(cur.tsctl_runner || cur.id)}</code>)`;
+      } else {
+        statusEl.innerHTML = `<span style="color:var(--amber)">○ ${esc(cur.unavailable_reason || 'Not installed on this host')}</span> — <strong>Enqueue to tsctl Queue</strong> dispatches remotely as <code>${esc(cur.tsctl_runner || cur.id)}</code>.`;
+      }
+    }
+    if (runBtn && cur) {
+      runBtn.disabled = cur.kind === 'local_cli' && !cur.available_local;
+      runBtn.title = runBtn.disabled ? (cur.unavailable_reason || 'CLI not installed locally') : 'Execute local dispatch now';
+    }
     pre.textContent = opt.error ? ('⚠ ' + opt.error) : (opt.preview || '(no preview)');
   } catch (err) {
     pre.textContent = 'Dispatch options unavailable: ' + err.message;
@@ -1171,9 +1592,13 @@ document.getElementById('btnRefresh').addEventListener('click', () => {
   if (state.currentSlug) selectRepo(state.currentSlug, true);
 });
 document.getElementById('repoFilter').addEventListener('input', renderOrgTree);
-document.getElementById('issueSearch').addEventListener('input', renderBoard);
-document.getElementById('milestoneFilter').addEventListener('change', renderBoard);
-document.getElementById('labelFilter').addEventListener('change', renderBoard);
+function renderActiveView() {
+  if (state.viewMode === 'graph') renderGraph();
+  else renderBoard();
+}
+document.getElementById('issueSearch').addEventListener('input', renderActiveView);
+document.getElementById('milestoneFilter').addEventListener('change', renderActiveView);
+document.getElementById('labelFilter').addEventListener('change', renderActiveView);
 document.getElementById('groupToggle').addEventListener('change', () => {
   if (state.currentSlug) selectRepo(state.currentSlug, false);
 });
@@ -1185,6 +1610,7 @@ document.addEventListener('keydown', e => {
   if (e.key === '/') { e.preventDefault(); document.getElementById('issueSearch').focus(); }
   else if (e.key === 'r' && state.currentSlug) { selectRepo(state.currentSlug, true); }
   else if (e.key === 'n' && state.currentSlug) { document.getElementById('btnNewIssue').click(); }
+  else if (e.key === 'v' && state.currentSlug) { setViewMode(state.viewMode === 'board' ? 'graph' : 'board'); }
 });
 
 window.addEventListener('hashchange', () => {

@@ -2,9 +2,9 @@ Package: kanban
 Version: 0.1.0
 Architecture: amd64
 Maintainer: jmh-devel
-Depends: git, gh
-Description: Lightweight GitHub issue board CLI.
- Detects the active git repo from the current working directory,
- resolves the GitHub slug from the origin remote, fetches milestones
- and open issues through the GitHub CLI, and renders a board in the
- terminal or through a local web server.
+Depends: git
+Recommends: gh
+Description: GitJeera (kanban/kanband) — Git-first Kanban & dependency-graph suite.
+ Forge-agnostic Kanban board, interactive TUI, multi-org web hub (kanband),
+ and full-spectrum issue dependency graph (CLI, TUI, and WUI) built around
+ Git repositories across Gitea, GitHub, and GitHub Enterprise.

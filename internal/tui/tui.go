@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/jmh-devel/kanban/internal/agent"
 	"github.com/jmh-devel/kanban/internal/app"
+	"github.com/jmh-devel/kanban/internal/deps"
 	"github.com/jmh-devel/kanban/internal/github"
 	"github.com/jmh-devel/kanban/internal/state"
 )
@@ -72,6 +73,7 @@ func Run(ctx context.Context, options Options) error {
 
 type model struct {
 	board       github.Board
+	graph       *deps.Graph
 	columns     []column
 	loader      Loader
 	mover       Mover
@@ -97,6 +99,7 @@ type mode int
 const (
 	modeBoard mode = iota
 	modeExpand
+	modeGraph
 	modeMove
 	modeDispatch
 	modeHelp
@@ -142,6 +145,7 @@ func newModelWithConfig(board github.Board, loader Loader, mover Mover, dispatch
 	columns := buildColumns(board)
 	m := model{
 		board:       board,
+		graph:       deps.Build(board),
 		columns:     columns,
 		loader:      loader,
 		mover:       mover,
@@ -166,7 +170,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		if m.mode == modeExpand {
+		if m.mode == modeExpand || m.mode == modeGraph {
 			m.expanded.Width = max(20, msg.Width-8)
 			m.expanded.Height = max(6, msg.Height-8)
 		}
@@ -184,6 +188,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.board = msg.board
+		m.graph = deps.Build(msg.board)
 		m.columns = buildColumns(msg.board)
 		m.lastRefresh = msg.board.UpdatedAt
 		m.clampSelection()
@@ -195,6 +200,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.board = moveIssueLocal(m.board, msg.issue, msg.lane)
+		m.graph = deps.Build(m.board)
 		m.columns = buildColumns(m.board)
 		m.clampSelection()
 		m.mode = modeBoard
@@ -215,6 +221,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeBoard
 		m.board = applyDispatchLocal(m.board, msg.issue, msg.result)
+		m.graph = deps.Build(m.board)
 		m.columns = buildColumns(m.board)
 		m.clampSelection()
 		action := "dispatched"
@@ -236,7 +243,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch m.mode {
-	case modeExpand:
+	case modeExpand, modeGraph:
 		switch key {
 		case "esc", "q":
 			m.mode = modeBoard
@@ -328,6 +335,8 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.selected[m.focusColumn] = max(0, len(m.columns[m.focusColumn].issues)-1)
 	case "enter", "ctrl+m", "ctrl+j":
 		m.openExpand()
+	case "p":
+		m.openGraph()
 	case "d":
 		if _, ok := m.currentIssue(); ok {
 			m.resetDispatch()
@@ -363,6 +372,8 @@ func (m model) View() string {
 		switch m.mode {
 		case modeExpand:
 			return m.renderNarrowExpand()
+		case modeGraph:
+			return deps.RenderCLI(m.graph, deps.RenderOptions{ASCII: m.plain}) + "\n[Esc] back\n"
 		case modeMove:
 			return m.renderMove() + "\n"
 		case modeDispatch:
@@ -376,7 +387,7 @@ func (m model) View() string {
 
 	base := m.renderBoard()
 	switch m.mode {
-	case modeExpand:
+	case modeExpand, modeGraph:
 		return overlay(base, m.renderExpand())
 	case modeMove:
 		return overlay(base, m.renderMove())
@@ -418,7 +429,7 @@ func (m model) headerView(width int) string {
 }
 
 func (m model) statusView(width int) string {
-	text := "[j/k] navigate  [h/l] column  [Enter] expand  [d] dispatch  [m] move  [?] help"
+	text := "[j/k] navigate  [h/l] column  [Enter] expand  [p] dep graph  [d] dispatch  [m] move  [?] help"
 	if m.status != "" && time.Now().Before(m.statusUntil) {
 		text = m.status
 	}
@@ -447,9 +458,26 @@ func (m model) columnView(index int, column column, width int, height int) strin
 
 func (m model) cardView(issue github.Issue, width int, selected bool) string {
 	innerWidth := max(8, width-4)
+	titleLine := fmt.Sprintf("#%d %s", issue.Number, issue.Title)
+	var depBadge string
+	if node, ok := m.graph.NodeByNumber(issue.Number); ok {
+		if node.IsBlocked {
+			titleLine = "[BLOCKED] " + titleLine
+			depBadge = fmt.Sprintf("! blocked by %s", strings.Join(node.OpenBlockers, ", "))
+		} else if node.OnCriticalPath {
+			depBadge = "* critical path"
+		}
+	}
 	lines := []string{
-		truncate(fmt.Sprintf("#%d %s", issue.Number, issue.Title), innerWidth),
+		truncate(titleLine, innerWidth),
 		truncate(labelsLine(issue.Labels, 4), innerWidth),
+	}
+	if depBadge != "" {
+		renderedDep := truncate(depBadge, innerWidth)
+		if !m.plain && strings.HasPrefix(depBadge, "!") {
+			renderedDep = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true).Render(renderedDep)
+		}
+		lines = append(lines, renderedDep)
 	}
 	if priority := priorityLabel(issue.Labels); priority != "" {
 		lines = append(lines, truncate("> "+priority, innerWidth))
@@ -486,9 +514,18 @@ func (m *model) openExpand() {
 	width := max(40, m.width-8)
 	height := max(8, m.height-8)
 	vp := viewport.New(width, height)
-	vp.SetContent(expandContent(issue))
+	vp.SetContent(expandContentWithGraph(issue, m.graph))
 	m.expanded = vp
 	m.mode = modeExpand
+}
+
+func (m *model) openGraph() {
+	width := max(40, m.width-8)
+	height := max(8, m.height-8)
+	vp := viewport.New(width, height)
+	vp.SetContent(deps.RenderCLI(m.graph, deps.RenderOptions{ASCII: m.plain, AllNodes: true}))
+	m.expanded = vp
+	m.mode = modeGraph
 }
 
 func (m model) renderExpand() string {
@@ -500,7 +537,7 @@ func (m model) renderNarrowExpand() string {
 	if !ok {
 		return m.renderNarrowBoard()
 	}
-	return expandContent(issue) + "\n\n[Esc] back  [j/k] scroll\n"
+	return expandContentWithGraph(issue, m.graph) + "\n\n[Esc] back  [j/k] scroll\n"
 }
 
 func (m model) renderMove() string {
@@ -551,6 +588,7 @@ func (m model) renderHelp() string {
 		"h/l or arrows     change columns",
 		"Tab               cycle columns",
 		"Enter             expand card",
+		"p                 dependency graph",
 		"d                 dispatch modal",
 		"m                 move lane",
 		"o                 open issue in browser",
@@ -735,6 +773,10 @@ func moveIssueLocal(board github.Board, issue github.Issue, lane string) github.
 }
 
 func expandContent(issue github.Issue) string {
+	return expandContentWithGraph(issue, nil)
+}
+
+func expandContentWithGraph(issue github.Issue, g *deps.Graph) string {
 	lines := []string{
 		fmt.Sprintf("#%d %s", issue.Number, issue.Title),
 		"",
@@ -752,6 +794,26 @@ func expandContent(issue github.Issue) string {
 	}
 	if issue.URL != "" {
 		lines = append(lines, "Link: "+issue.URL)
+	}
+	if node, ok := g.NodeByNumber(issue.Number); ok && (len(node.BlockedBy) > 0 || len(node.Blocks) > 0 || node.InCycle || node.OnCriticalPath) {
+		lines = append(lines, "", "Dependencies:")
+		if node.IsBlocked {
+			lines = append(lines, "  Status:     BLOCKED (open blockers: "+strings.Join(node.OpenBlockers, ", ")+")")
+		} else {
+			lines = append(lines, "  Status:     ready (no open blockers)")
+		}
+		if len(node.BlockedBy) > 0 {
+			lines = append(lines, "  Blocked by: "+strings.Join(node.BlockedBy, ", "))
+		}
+		if len(node.Blocks) > 0 {
+			lines = append(lines, "  Blocks:     "+strings.Join(node.Blocks, ", "))
+		}
+		if node.OnCriticalPath {
+			lines = append(lines, "  Path:       on critical path")
+		}
+		if node.InCycle {
+			lines = append(lines, "  Warning:    participates in dependency cycle")
+		}
 	}
 	lines = append(lines, "", "Body:")
 	bodyLines := strings.Split(strings.TrimSpace(issue.Body), "\n")

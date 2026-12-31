@@ -47,7 +47,12 @@ type ReviewAgentConfig struct {
 
 type RunnerConfig struct {
 	Kind         string             `json:"kind,omitempty"`
+	DisplayName  string             `json:"display_name,omitempty"`
 	Command      string             `json:"command,omitempty"`
+	Adapter      string             `json:"adapter,omitempty"`
+	TsctlRunner  string             `json:"tsctl_runner,omitempty"`
+	ExtraArgs    []string           `json:"extra_args,omitempty"`
+	ArgsTemplate []string           `json:"args_template,omitempty"`
 	Capabilities RunnerCapabilities `json:"capabilities,omitempty"`
 }
 
@@ -155,10 +160,16 @@ func (c Config) RunnerNames() []string {
 
 func (c Config) Runner(name string) RunnerConfig {
 	if name == ManualRunner {
-		return RunnerConfig{Kind: ManualRunner}
+		return RunnerConfig{
+			Kind:        ManualRunner,
+			DisplayName: "Manual / Command Preview",
+		}
 	}
 	runner, ok := c.Runners[name]
 	if !ok {
+		if builtin, hasBuiltin := BuiltInRunners()[name]; hasBuiltin {
+			return builtin
+		}
 		if name == DefaultRunner {
 			return RunnerConfig{Kind: "local_cli", Command: DefaultRunner}
 		}
@@ -202,32 +213,66 @@ func (c Config) ReviewDeleteBranch() bool {
 	return *c.ReviewAgent.DeleteBranch
 }
 
+// BuiltInRunners returns the full-spectrum default local CLI runner catalog.
+// Note: legacy gemini CLI is retired; Google Antigravity (agy) is the sole successor.
+func BuiltInRunners() map[string]RunnerConfig {
+	fullCaps := RunnerCapabilities{
+		SupportsPlanning:  true,
+		SupportsImplement: true,
+		SupportsReview:    true,
+	}
+	return map[string]RunnerConfig{
+		"codex": {
+			Kind:         "local_cli",
+			DisplayName:  "OpenAI Codex CLI",
+			Command:      "codex",
+			Adapter:      "codex",
+			TsctlRunner:  "codex",
+			Capabilities: fullCaps,
+		},
+		"claude": {
+			Kind:         "local_cli",
+			DisplayName:  "Anthropic Claude Code",
+			Command:      "claude",
+			Adapter:      "claude",
+			TsctlRunner:  "claude",
+			Capabilities: fullCaps,
+		},
+		"copilot": {
+			Kind:         "local_cli",
+			DisplayName:  "GitHub Copilot CLI",
+			Command:      "copilot",
+			Adapter:      "copilot",
+			TsctlRunner:  "copilot",
+			Capabilities: fullCaps,
+		},
+		"agy": {
+			Kind:         "local_cli",
+			DisplayName:  "Google Antigravity CLI (agy)",
+			Command:      "agy",
+			Adapter:      "agy",
+			TsctlRunner:  "antigravity",
+			Capabilities: fullCaps,
+		},
+		"grok": {
+			Kind:         "local_cli",
+			DisplayName:  "xAI Grok CLI",
+			Command:      "grok",
+			Adapter:      "grok",
+			TsctlRunner:  "grok",
+			Capabilities: fullCaps,
+		},
+	}
+}
+
 func DefaultConfig() Config {
 	autoMove := true
 	autoComplete := false
 	autoMerge := true
 	deleteBranch := true
 	config := Config{
-		Repos: map[string]RepoConfig{},
-		Runners: map[string]RunnerConfig{
-			"codex": {
-				Kind:    "local_cli",
-				Command: "codex",
-				Capabilities: RunnerCapabilities{
-					SupportsPlanning:  true,
-					SupportsImplement: true,
-				},
-			},
-			"claude": {
-				Kind:    "local_cli",
-				Command: "claude",
-				Capabilities: RunnerCapabilities{
-					SupportsPlanning:  true,
-					SupportsImplement: true,
-					SupportsReview:    true,
-				},
-			},
-		},
+		Repos:   map[string]RepoConfig{},
+		Runners: BuiltInRunners(),
 		Agent: AgentConfig{
 			AutoMoveOnDispatch: &autoMove,
 			AutoMoveOnComplete: &autoComplete,
@@ -248,6 +293,24 @@ func applyDefaults(config *Config) {
 	}
 	if config.Runners == nil {
 		config.Runners = map[string]RunnerConfig{}
+	}
+	for name, builtin := range BuiltInRunners() {
+		existing, exists := config.Runners[name]
+		if !exists {
+			config.Runners[name] = builtin
+			continue
+		}
+		// Backfill newly introduced metadata non-destructively while honoring user overrides.
+		if existing.DisplayName == "" {
+			existing.DisplayName = builtin.DisplayName
+		}
+		if existing.Adapter == "" {
+			existing.Adapter = builtin.Adapter
+		}
+		if existing.TsctlRunner == "" {
+			existing.TsctlRunner = builtin.TsctlRunner
+		}
+		config.Runners[name] = existing
 	}
 	if config.Agent.AutoMoveOnDispatch == nil {
 		v := true

@@ -20,6 +20,7 @@ type Request struct {
 	Issue            int
 	Runner           string
 	Mode             string
+	WorkDir          string
 	ConfirmDuplicate bool
 }
 
@@ -45,8 +46,7 @@ type Dispatcher struct {
 
 func NewDispatcher() Dispatcher {
 	return Dispatcher{
-		ExecCommand: runShell,
-		MoveIssue:   moveIssueToInProgress,
+		MoveIssue: moveIssueToInProgress,
 		Now: func() time.Time {
 			return time.Now().UTC()
 		},
@@ -63,10 +63,11 @@ func (d Dispatcher) Dispatch(ctx context.Context, config state.Config, request R
 		return Result{}, errors.New("issue must be greater than zero")
 	}
 	request.Runner, request.Mode = defaults(config, request.Repo, request.Runner, request.Mode)
-	command, err := BuildCommand(config, request.Repo, request.Issue, request.Runner, request.Mode)
+	argv, err := BuildArgv(config, request.Repo, request.Issue, request.Runner, request.Mode)
 	if err != nil {
 		return Result{}, err
 	}
+	command := shellJoin(argv...)
 
 	dispatches, err := state.LoadDispatches()
 	if err != nil {
@@ -86,11 +87,14 @@ func (d Dispatcher) Dispatch(ctx context.Context, config state.Config, request R
 
 	manual := request.Runner == state.ManualRunner
 	if !manual {
-		if d.ExecCommand == nil {
-			d.ExecCommand = runShell
-		}
-		if err := d.ExecCommand(ctx, command); err != nil {
-			return Result{}, err
+		if d.ExecCommand != nil {
+			if err := d.ExecCommand(ctx, command); err != nil {
+				return Result{}, err
+			}
+		} else {
+			if err := runArgv(ctx, argv, request.WorkDir); err != nil {
+				return Result{}, err
+			}
 		}
 	}
 
@@ -126,42 +130,11 @@ func (d Dispatcher) Dispatch(ctx context.Context, config state.Config, request R
 }
 
 func BuildCommand(config state.Config, repo string, issue int, runnerName string, mode string) (string, error) {
-	runner := config.Runner(runnerName)
-	if runnerName != state.ManualRunner && runner.Kind == "" {
-		return "", fmt.Errorf("runner %q is not configured", runnerName)
+	argv, err := BuildArgv(config, repo, issue, runnerName, mode)
+	if err != nil {
+		return "", err
 	}
-	repoConfig := config.Repos[repo]
-	reposFile := ResolveReposFile(repoConfig.ReposFile)
-
-	switch runner.Kind {
-	case state.ManualRunner:
-		target := repoConfig.RepoKey
-		if target == "" {
-			target = repo
-		}
-		args := []string{"tsctl", "agent", "dispatch", target, "--runner", runnerName, "--issue", strconv.Itoa(issue), "--mode", mode}
-		if reposFile != "" {
-			args = append(args, "--repos-file", reposFile)
-		}
-		return shellJoin(args...), nil
-	case "tsctl_dispatch":
-		if repoConfig.RepoKey == "" {
-			return "", fmt.Errorf("repo %s has no repo_key; run: kanban config set-repo-key --repo-key NAME", repo)
-		}
-		args := []string{"tsctl", "agent", "dispatch", repoConfig.RepoKey, "--runner", runnerName, "--issue", strconv.Itoa(issue), "--mode", mode}
-		if reposFile != "" {
-			args = append(args, "--repos-file", reposFile)
-		}
-		return shellJoin(args...), nil
-	case "local_cli":
-		command := runner.Command
-		if command == "" {
-			command = runnerName
-		}
-		return shellJoin(command, "--repo", repo, "--issue", strconv.Itoa(issue), "--mode", mode), nil
-	default:
-		return "", fmt.Errorf("runner %q has unsupported kind %q", runnerName, runner.Kind)
-	}
+	return shellJoin(argv...), nil
 }
 
 func defaults(config state.Config, repo string, runnerName string, mode string) (string, string) {
@@ -183,6 +156,31 @@ func defaults(config state.Config, repo string, runnerName string, mode string) 
 
 func runShell(ctx context.Context, command string) error {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		message := strings.TrimSpace(stderr.String())
+		if message == "" {
+			message = err.Error()
+		}
+		return errors.New(message)
+	}
+	return nil
+}
+
+func runArgv(ctx context.Context, argv []string, workDir string) error {
+	if len(argv) == 0 {
+		return errors.New("empty runner command")
+	}
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return fmt.Errorf("%s not found in PATH on this host; install it locally or use Enqueue to tsctl Queue", argv[0])
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	if dir := strings.TrimSpace(workDir); dir != "" {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			cmd.Dir = dir
+		}
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

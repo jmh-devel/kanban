@@ -190,4 +190,24 @@ func TestHubServerCatalogCacheAndMutations(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enqueued": true`) {
 		t.Fatalf("queue enqueue proxy failed: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// 8. Verify GitJeera avatar asset and /api/graph endpoint
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/gitjeera-avatar.png", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.Len() < 100 {
+		t.Fatalf("gitjeera avatar asset failed: status=%d type=%s bytes=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/graph?repo=tacitness/dagobah-infra", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("graph endpoint failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var graphResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &graphResp); err != nil {
+		t.Fatalf("decode graph response: %v", err)
+	}
+	if _, ok := graphResp["graph"]; !ok {
+		t.Fatalf("expected graph field in /api/graph response: %v", graphResp)
+	}
 }

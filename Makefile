@@ -42,6 +42,7 @@ deb: build
 	cp packaging/debian/control $(DEB_DIR)/$(APP)_$(DEB_VERSION)/DEBIAN/control
 	sed -i "s/^Version:.*/Version: $(DEB_VERSION)/" $(DEB_DIR)/$(APP)_$(DEB_VERSION)/DEBIAN/control
 	cp $(BUILD_DIR)/$(APP) $(DEB_DIR)/$(APP)_$(DEB_VERSION)/usr/bin/$(APP)
+	cp $(BUILD_DIR)/$(DAEMON) $(DEB_DIR)/$(APP)_$(DEB_VERSION)/usr/bin/$(DAEMON)
 	cp packaging/systemd/kanban.default $(DEB_DIR)/$(APP)_$(DEB_VERSION)/etc/default/$(APP)
 	cp packaging/systemd/kanban.service $(DEB_DIR)/$(APP)_$(DEB_VERSION)/lib/systemd/system/$(APP).service
 	dpkg-deb --root-owner-group --build $(DEB_DIR)/$(APP)_$(DEB_VERSION)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jmh-devel/kanban/internal/app"
+	"github.com/jmh-devel/kanban/internal/deps"
 	ghclient "github.com/jmh-devel/kanban/internal/github"
 	"github.com/jmh-devel/kanban/internal/initcmd"
 	"github.com/jmh-devel/kanban/internal/repo"
@@ -55,6 +56,8 @@ func run(args []string) int {
 		return runInit(args)
 	case "print":
 		return runPrint(args)
+	case "deps", "graph":
+		return runDeps(args)
 	case "json":
 		return runJSON(args)
 	case "tui":
@@ -299,6 +302,45 @@ func runPrint(args []string) int {
 		return 1
 	}
 	fmt.Print(app.RenderBoardText(board))
+	return 0
+}
+
+func runDeps(args []string) int {
+	fs := flag.NewFlagSet("deps", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	repoSlug := fs.String("repo", "", "explicit Git repo slug (owner/repo)")
+	repoPath := fs.String("path", ".", "path inside the target git repository")
+	doneWindowDays := fs.Int("done-window-days", ghclient.DefaultDoneDays, "days of closed issues to include for resolved blocker detection")
+	ascii := fs.Bool("ascii", false, "render plain ASCII graph connectors instead of Unicode")
+	asJSON := fs.Bool("json", false, "emit machine-readable dependency graph JSON")
+	blockedOnly := fs.Bool("blocked-only", false, "show only open issues blocked by open dependencies")
+	allNodes := fs.Bool("all", false, "include standalone unblocked issues alongside dependency trees")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	board, err := loadBoard(context.Background(), *repoPath, *repoSlug, ghclient.BoardOptions{
+		DoneWindowDays: *doneWindowDays,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	graph := deps.Build(board)
+	if *asJSON {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(graph); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Print(deps.RenderCLI(graph, deps.RenderOptions{
+		ASCII:       *ascii,
+		BlockedOnly: *blockedOnly,
+		AllNodes:    *allNodes,
+	}))
 	return 0
 }
 
@@ -582,6 +624,7 @@ Usage:
 	kanban tui [--path DIR] [--repo owner/repo] [--addr HOST:PORT]
 	kanban open [--path DIR] [--repo owner/repo] [--idle-timeout 30s]
   kanban [print] [--path DIR] [--repo owner/repo] [--done-window-days N]
+  kanban deps|graph [--path DIR] [--repo owner/repo] [--ascii] [--json] [--blocked-only] [--all]
   kanban json [--path DIR] [--repo owner/repo] [--done-window-days N]
   kanban serve [--addr HOST:PORT] [--path DIR] [--repo owner/repo] [--done-window-days N]
   kanban move [--path DIR] [--repo owner/repo] ISSUE backlog|in-progress|review|done

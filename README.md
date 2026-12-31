@@ -1,14 +1,16 @@
-# kanban
+# <img src="docs/assets/gitjeera-avatar.png" alt="GitJeera mascot" width="44" align="absmiddle"> kanban *(codename: GitJeera)*
 
-`kanban` is a lightweight GitHub issue board CLI for the repository under the current working directory.
+**GitJeera** (`git-jeera` — a subtle kaiju nod to Git-native project orchestration) is a lightweight, **Git-first, forge-agnostic** Kanban board, multi-organization web hub (`kanband`), and issue dependency-graph suite (`CLI`, `TUI`, and `WUI`).
 
-It is intentionally small:
+### Why GitJeera?
+Git is the underlying SCM powerhouse — not any single proprietary forge. GitJeera is built around standard Git repositories and pluggable forge providers (**Gitea**, **GitHub**, and **GitHub Enterprise**) so your boards, critical-path dependency graphs, and agent dispatch workflows stay portable and vendor-independent.
 
-- detect the active git repo from `pwd`
-- resolve the GitHub slug from `origin`
-- fetch milestones and open issues through `gh`
-- render a board in the terminal or through a local web server
-- stay generic enough to work in any repo that already uses GitHub Issues
+Its core stays intentionally small:
+
+- detect the active `git` repo from `pwd` (or manage dozens of repos across orgs/forges in `kanband`)
+- map issue dependencies (`Blocked by #N`, `Depends on #N`, `Blocks #N`) into a graphical DAG across **CLI**, **TUI**, and **WUI**
+- render Kanban lanes and dependency graphs with zero external runtime dependencies
+- stay generic and portable across Gitea, GitHub, and any future Git forge
 
 ## Why this exists
 
@@ -48,6 +50,10 @@ kanban
 kanban init
 kanban tui
 kanban print
+kanban deps                  # Graphical Unicode dependency DAG + critical path
+kanban graph --ascii         # Plain ASCII dependency graph
+kanban deps --blocked-only   # List only blocked open issues and their blockers
+kanban deps --json           # Machine-readable dependency DAG JSON
 kanban json
 kanban serve
 kanban open
@@ -178,12 +184,18 @@ kanban serve --addr 127.0.0.1:3584
 
 Then open `http://127.0.0.1:3584`.
 
-## TUI
+## TUI & Dependency Graph
 
 `kanban tui` opens an interactive board. Use `j/k` to move between cards,
-`h/l` or `Tab` to change lanes, `Enter` to expand a card, `d` to dispatch an
-issue to an agent, `m` to move lanes, `o` to open the issue in a browser, and
-`r` to refresh.
+`h/l` or `Tab` to change lanes, `Enter` to expand a card (including its
+`Dependencies` section), `p` to open the scrollable dependency graph overlay,
+`d` to dispatch an issue to an agent, `m` to move lanes, `o` to open the issue
+in a browser, and `r` to refresh. Blocked cards are marked `[BLOCKED]`.
+
+In the CLI, `kanban deps` (alias `kanban graph`) renders a graphical terminal
+DAG with critical-path and cycle diagnostics. In `kanband`, toggle **Board | Graph**
+in the top bar for an interactive SVG dependency graph with critical-path
+highlighting and click-to-inspect issue modals.
 
 In narrow terminals, `Enter` opens a plain detail view so the expand action is
 still visible even when the full board layout falls back to text rendering.
